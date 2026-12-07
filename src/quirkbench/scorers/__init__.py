@@ -26,8 +26,10 @@ from ..embed import Embedder
 from ..parse import Parsed
 
 #: S6 で 3 → `ideate` の被覆照合が大文字小文字を畳むようになり、
-#: **既存の英語ケースの採点結果が変わる**（§15.7）
-SCORER_VERSION = 3
+#: **既存の英語ケースの採点結果が変わる**（§15.7）。
+#: 4 → 被覆の語を語の境界で照合し（`fee` が `coffee` に当たらない）、数値の
+#: ハイフンを負号にしない（`2024-05-17`）・U+2212 を負号に読む。既存の採点結果が変わる（#11）
+SCORER_VERSION = 4
 
 
 @dataclass(frozen=True)
