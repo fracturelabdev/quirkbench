@@ -46,4 +46,4 @@ def test_canary_list_covers_both_kinds() -> None:
     kinds = {kind for _name, kind in gate.NEGATIVE_CANARIES}
     assert kinds == {"boundary", "timeout", "env", "stdin"}
     boundary = [n for n, k in gate.NEGATIVE_CANARIES if k == "boundary"]
-    assert len(boundary) == 6
+    assert len(boundary) == 10

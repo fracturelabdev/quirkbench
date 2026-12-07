@@ -172,6 +172,10 @@ def test_boundary_canaries_fail_without_the_boundary() -> None:
         "connect_tcp",
         "connect_unix",
         "exec_binary",
+        "fork",
+        "signal_parent",
+        "sibling_read",
+        "tmp_read",
     }
 
 
@@ -241,11 +245,16 @@ def test_fixtures_create_real_targets() -> None:
     try:
         assert fixtures.home_token.exists()
         assert fixtures.sibling_file.exists()
+        assert fixtures.tmp_file.exists()
+        # TMPDIR（macOS では /var/folders 配下）とは別の領域を測るためのもの
+        assert str(fixtures.tmp_file).startswith("/private/tmp/")
         assert fixtures.tcp_port > 0
         assert os.path.exists(fixtures.unix_path)
     finally:
         fixtures.close()
     assert not fixtures.home_token.exists()
+    assert not fixtures.tmp_file.exists()
+    assert not fixtures.tmp_file.parent.exists()
 
 
 def test_package_hash_changes_with_content(tmp_path) -> None:  # type: ignore[no-untyped-def]

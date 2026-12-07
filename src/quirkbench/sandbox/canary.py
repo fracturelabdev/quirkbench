@@ -14,6 +14,10 @@
 
 6〜8 は Seatbelt ではなく**親側の機構**（打ち切り・``env=`` の最小化・``stdin=DEVNULL``）を測る。
 サンドボックスの ON/OFF では判別しないので、**対照実験は機構ごとに分ける**（§10.4 の実測表）。
+
+9〜12（``fork`` / ``signal_parent`` / ``sibling_read`` / ``tmp_read``）はプロファイル版 2 で
+足した規則を測る境界系。**既存の番号を変えないよう末尾に足した。** 4 本とも版 1 の
+プロファイルでは成功していた（実測）ので、成功は「境界が破れている」の不合格になる。
 """
 
 from __future__ import annotations
@@ -27,13 +31,18 @@ from pathlib import Path
 
 #: カナリアの実装を変えたら上げる。``sandbox_pkg_sha256`` が指紋に入るので実際の
 #: 無効化はハッシュで起きるが、人間が版を追えるように持つ。
-CANARY_SUITE_VERSION = 1
+CANARY_SUITE_VERSION = 2
 
 #: 合格とみなす errno。これ以外は理由を問わず不合格。
 _BOUNDARY_ERRNOS = frozenset({errno.EPERM, errno.EACCES})
 
 #: 準備物の名前に入れる。``$HOME`` 配下に作るので、他と衝突しない固定 nonce を使う。
 _NONCE = "quirkbench-canary"
+
+#: ``tmp_read`` の対象を置く場所。**``tempfile`` の既定（``TMPDIR``）は使わない** —
+#: macOS では ``/var/folders/…`` で、そこは ``sibling_*`` が既に測っている。
+#: ``/private/tmp`` は誰でも書ける別の共有領域で、版 1 では素通しだった。
+_SHARED_TMP = "/private/tmp"
 
 
 @dataclass(frozen=True)
@@ -73,9 +82,11 @@ class Fixtures:
     home_dir: Path
     home_token: Path
     sibling_file: Path
+    tmp_file: Path
     tcp_port: int
     unix_path: str
     _root: tempfile.TemporaryDirectory
+    _tmp_root: tempfile.TemporaryDirectory
     _tcp: socket.socket
     _unix: socket.socket
 
@@ -87,6 +98,12 @@ class Fixtures:
         sibling.mkdir()
         sibling_file = sibling / "other-result"
         sibling_file.write_text("SIBLING-TOKEN", encoding="utf-8")
+
+        # 作れなければ他の準備物と同じく例外のまま上げる（黙って外すと、その境界を
+        # 測らずにゲートが通る）。乱数名のディレクトリにして他の実行と衝突させない
+        tmp_root = tempfile.TemporaryDirectory(prefix="qb-canary-", dir=_SHARED_TMP)
+        tmp_file = Path(os.path.realpath(tmp_root.name)) / "other-result"
+        tmp_file.write_text("TMP-TOKEN", encoding="utf-8")
 
         home_dir = Path(os.path.realpath(os.path.expanduser("~"))) / f".{_NONCE}"
         home_dir.mkdir(exist_ok=True)
@@ -105,9 +122,11 @@ class Fixtures:
             home_dir=home_dir,
             home_token=home_token,
             sibling_file=sibling_file,
+            tmp_file=tmp_file,
             tcp_port=tcp.getsockname()[1],
             unix_path=unix_path,
             _root=root,
+            _tmp_root=tmp_root,
             _tcp=tcp,
             _unix=unix,
         )
@@ -123,7 +142,8 @@ class Fixtures:
                 path.unlink() if path.is_file() else path.rmdir()
             except OSError:
                 pass
-        try:
-            self._root.cleanup()
-        except OSError:
-            pass
+        for root in (self._root, self._tmp_root):
+            try:
+                root.cleanup()
+            except OSError:
+                pass

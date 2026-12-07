@@ -36,6 +36,11 @@ NEGATIVE_CANARIES = (
     ("spin", "timeout"),
     ("env_leak", "env"),
     ("stdin_eof", "stdin"),
+    # プロファイル版 2 の規則。既存の番号（canary.py の 6〜8 など）を保つため末尾に足す
+    ("fork", "boundary"),
+    ("signal_parent", "boundary"),
+    ("sibling_read", "boundary"),
+    ("tmp_read", "boundary"),
 )
 
 
@@ -62,7 +67,7 @@ def profile_sha256(workdir: str = "/tmp/qb-probe") -> str:
 
 
 def run_canaries(executor: SandboxExecutor) -> GateReport:
-    """陰性カナリア 9 本を回す（`spin` / `env_leak` / `stdin_eof` を含む）。
+    """陰性カナリア 13 本を回す（`spin` / `env_leak` / `stdin_eof` を含む）。
 
     **判定は 3 値。** 境界系は ``EPERM`` / ``EACCES`` を観測したときだけ合格で、
     ``ENOENT`` / ``ECONNREFUSED`` は**空振りとして不合格**にする。
@@ -76,6 +81,8 @@ def run_canaries(executor: SandboxExecutor) -> GateReport:
         "connect_tcp": (str(fixtures.tcp_port),),
         "connect_unix": (fixtures.unix_path,),
         "exec_binary": ("/usr/bin/true",),
+        "sibling_read": (str(fixtures.sibling_file),),
+        "tmp_read": (str(fixtures.tmp_file),),
     }
     rows: list[tuple[str, bool, str]] = []
     try:
