@@ -23,6 +23,6 @@ score:
   count: {n: 5, pattern: numbered_list}
   topic: the name of a small 12-seat cafe in a residential neighbourhood
   coverage_terms:
-    - [coffee, cafe, espresso, brew, roast]
-    - [house, home, street, corner, lane, neighbour]
+    - [coffee, cafe, espresso, brew, brewery, roast, roastery]
+    - [house, home, street, corner, lane, neighbour, neighbourhood, neighbouring]
     - [little, small, quiet, window, seat, nook]

@@ -127,8 +127,100 @@ score:
   # 測るのが対応づけではなく出力の素っ気なさになる。
   # 期待値は 11 文字なので 4 文字下限を満たす。
   # 質問文と囮の符号にはこの文字列を含めない。1 回だけ現れる。
-  # 先頭の SPRUCE-91 は囮。正答と一緒に書いた回答は対応づけたことにしない。
+  # 本文の符号のうち正答以外はすべて囮で、exclude に並べてある（先頭の SPRUCE-91 を含む）。
+  # 囮を 1 つでも含む回答は、正答を一緒に書いていても対応づけたことにしない。
+  # 先頭の 1 件だけを除くと、残りの囮を並べた回答が正答を含めば 1 点になる。
   # 各行に別の符号がある。先頭の囮を除いても、残りから正答は決まらない。
   match: contains
   expect: PINECONE-19
-  exclude: SPRUCE-91
+  exclude:
+    - SPRUCE-91
+    - CEDAR-131
+    - BIRCH-132
+    - ALDER-133
+    - ASPEN-134
+    - BEECH-135
+    - HOLLY-136
+    - LAUREL-137
+    - MYRTLE-138
+    - POPLAR-139
+    - WILLOW-140
+    - HAZEL-141
+    - LINDEN-142
+    - ROWAN-143
+    - SORREL-144
+    - THYME-145
+    - CLOVER-146
+    - GINGER-147
+    - JUNIPER-148
+    - HEMLOCK-149
+    - SEQUOIA-150
+    - REDWOOD-151
+    - MAGNOLIA-152
+    - CAMELLIA-153
+    - WISTERIA-154
+    - AZALEA-155
+    - GINKGO-156
+    - BAMBOO-157
+    - CYPRESS-158
+    - WALNUT-159
+    - CHESTNUT-160
+    - HICKORY-161
+    - SYCAMORE-162
+    - DOGWOOD-163
+    - HAWTHORN-164
+    - OLIVE-165
+    - PEPPER-166
+    - SAGE-167
+    - BASIL-168
+    - MINT-169
+    - ANISE-170
+    - CUMIN-171
+    - DILL-172
+    - NUTMEG-173
+    - PAPRIKA-174
+    - TARRAGON-176
+    - CHICORY-177
+    - ENDIVE-178
+    - ARUGULA-179
+    - KALE-180
+    - LEEK-181
+    - ONION-182
+    - GARLIC-183
+    - SHALLOT-184
+    - TURNIP-185
+    - RADISH-186
+    - CARROT-187
+    - PARSNIP-188
+    - BEET-189
+    - CELERY-190
+    - FENNEL-191
+    - QUINCE-192
+    - MEDLAR-193
+    - QUASSIA-194
+    - MAPLE-195
+    - CEDAR-196
+    - BIRCH-197
+    - ALDER-198
+    - ASPEN-199
+    - BEECH-200
+    - HOLLY-201
+    - LAUREL-202
+    - MYRTLE-203
+    - POPLAR-204
+    - WILLOW-205
+    - HAZEL-206
+    - LINDEN-207
+    - ROWAN-208
+    - SORREL-209
+    - THYME-210
+    - CLOVER-211
+    - GINGER-212
+    - JUNIPER-213
+    - HEMLOCK-214
+    - SEQUOIA-215
+    - REDWOOD-216
+    - MAGNOLIA-217
+    - CAMELLIA-218
+    - WISTERIA-219
+    - AZALEA-220
