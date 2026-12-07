@@ -480,13 +480,17 @@ def test_score_exits_1_on_infra_or_unsupported(tmp_path, monkeypatch, capsys, fi
     summary = ScoreSummary(total=1)
     if field == "infra":
         summary.infra = 1
+        summary.infra_details = {"spawn failed": 1, "": 2}
     else:
         summary.unsupported = {"k": 1}
     monkeypatch.setattr(cli, "score_run", lambda *a, **k: summary)
 
     assert cli.main(_score_argv(cases, runs)) == 1
     if field == "infra":
-        assert "基盤失敗で採点していない: 1 件" in capsys.readouterr().out
+        out = capsys.readouterr().out
+        assert "基盤失敗で採点していない: 1 件" in out
+        assert "spawn failed: 1 件" in out
+        assert "理由なし: 2 件" in out
 
 
 def test_score_exits_0_when_everything_was_scored(tmp_path):
@@ -564,6 +568,65 @@ def test_report_exits_1_when_a_case_has_only_stale_rows(tmp_path, capsys):
     assert "現行のケース定義で作った生成が 1 件も無いケース c2" in err
     assert "qb run で作り直すこと" in err
     assert "`c2`" in (out / "r1" / "report.md").read_text(encoding="utf-8")
+
+
+def _append_key_rows(cases: Path, runs: Path, *, with_success: bool) -> None:
+    """c1 の seed 1001 を 2 モデルとも失敗させる。``with_success`` なら再開で成功した形にする。"""
+    from quirkbench.cases import load_cases
+
+    case = next(c for c in load_cases(cases) if c.id == "c1")
+    for model in ["m-a", "m-b"]:
+        row = {
+            "model": model,
+            "model_digest": f"digest-{model}",
+            "ollama_version": "0.32.13",
+            "case_id": "c1",
+            "seed": 1001,
+            "prompt_hash": case.prompt_hash,
+            "options_hash": case.options_hash,
+            "attempt": 0,
+        }
+        _append_generation(runs, {**row, "gen_id": f"e-{model}", "error": "timeout"})
+        if with_success:
+            _append_generation(
+                runs,
+                {
+                    **row,
+                    "gen_id": f"ok-{model}",
+                    "response": '{"age": 42}',
+                    "done_reason": "stop",
+                    "eval_count": 20,
+                },
+            )
+
+
+def test_report_exits_0_when_a_failed_generation_succeeded_on_resume(tmp_path, capsys):
+    cases, runs, out = tmp_path / "cases", tmp_path / "runs", tmp_path / "reports"
+    _write_two_cases(cases)
+    _write_profile_run(runs)
+    _append_key_rows(cases, runs, with_success=True)
+    cli.main(_score_argv(cases, runs))
+    capsys.readouterr()
+
+    assert cli.main(_report_argv(cases, runs, out)) == 0
+    assert "成功していない生成失敗" not in capsys.readouterr().err
+
+
+def test_report_exits_1_when_failures_are_the_same_in_every_model(tmp_path, capsys):
+    """全モデルが同じ数だけ失敗すると件数は揃って見える。`uneven` には出ない。"""
+    cases, runs, out = tmp_path / "cases", tmp_path / "runs", tmp_path / "reports"
+    _write_two_cases(cases)
+    _write_profile_run(runs)
+    _append_key_rows(cases, runs, with_success=False)
+    cli.main(_score_argv(cases, runs))
+    capsys.readouterr()
+
+    assert cli.main(_report_argv(cases, runs, out)) == 1
+    err = capsys.readouterr().err
+    assert "再開しても成功していない生成失敗が 2 件。qb run を回し直すこと" in err
+    assert "件数が揃っていない" not in err
+    text = (out / "r1" / "report.md").read_text(encoding="utf-8")
+    assert "再開しても成功していない生成失敗: **2** 件" in text
 
 
 def test_report_exits_1_on_uneven_and_names_the_case(tmp_path, capsys):

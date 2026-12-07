@@ -107,6 +107,7 @@ def test_uneven_section_lists_cases_in_name_order(tmp_path) -> None:
     )
     text = render_profile(aggregate(store, [case_of("x"), case_of("y"), case_of("z")]))
     assert "## モデル間で件数が揃っていないケース" in text
+    assert "件数は採点済みの生成の件数（0 は 1 件も無い）" in text
     assert "欠けたモデルはその分だけ有利・不利に見えうる" in text
     section = text.split("## モデル間で件数が揃っていないケース")[1]
     assert section.index("`x`") < section.index("`z`")

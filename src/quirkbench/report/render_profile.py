@@ -60,6 +60,7 @@ def render(agg: Aggregation) -> str:
         "",
         f"- モデル **{len(agg.models)}** 本 / 生成 **{agg.total_generations}** 件"
         f"（失敗 {agg.generation_errors}）/ ollama `{agg.ollama_version}`",
+        f"- 再開しても成功していない生成失敗: **{agg.unrecovered_errors}** 件",
         f"- 採点行が見つからなかった生成: **{agg.unscored}** 件",
         "- 現行のケース定義と合わない生成（プロンプトか options が変わった）: "
         f"**{agg.stale}** 件。集計から除いた",
@@ -210,7 +211,8 @@ def _uneven_table(agg: Aggregation, names: dict[str, str]) -> list[str]:
         "## モデル間で件数が揃っていないケース",
         "",
         "残差はそのケースに居るモデルだけで平均を取るので、"
-        "欠けたモデルはその分だけ有利・不利に見えうる。件数は生成の件数（0 は 1 件も無い）。",
+        "欠けたモデルはその分だけ有利・不利に見えうる。"
+        "件数は採点済みの生成の件数（0 は 1 件も無い）。",
         "",
     ]
     out += _header(["ケース", *[f"`{names[m]}`" for m in agg.models]])

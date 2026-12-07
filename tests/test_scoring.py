@@ -388,3 +388,51 @@ def test_infra_failure_writes_no_score_row_and_is_rescored_later(tmp_path) -> No
     assert second.scored == 1
     assert len(rows) == 1
     assert rows[0]["score"] == 1.0
+
+
+def test_old_infra_score_row_is_rescored_and_enters_the_aggregate(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """修正前の run に残る、基盤失敗由来の 0 点行。`done` に入れず、新しい行が集計に入る。"""
+    from quirkbench.report.aggregate import aggregate
+    from quirkbench.scorers import SCORER_VERSION
+    from quirkbench.scoring import score_run
+    from quirkbench.store import RunStore
+
+    case = _code_case(tmp_path)
+    row = {
+        **_gen_row("g0", "def double(x):\n    return x * 2\n"),
+        "prompt_hash": case.prompt_hash,
+        "options_hash": case.options_hash,
+    }
+    with RunStore(tmp_path, "r") as store:
+        store.append_generation(row)
+        store.append_score(
+            {
+                "gen_id": "g0",
+                "ts": "2026-01-01T00:00:00+00:00",
+                "scorer_version": SCORER_VERSION,
+                "check_hash": case.check_hash,
+                "score": 0.0,
+                "sub_metrics": {"verdict": "infra", "executed": True},
+            }
+        )
+        before = aggregate(store, [case])
+        assert before.unscored == 1
+        assert before.cases == []
+
+        summary = score_run(store, [case], executor=_SwitchableExecutor("pass"), fingerprint="fp")
+        after = aggregate(store, [case])
+    assert summary.scored == 1
+    assert summary.skipped == 0
+    assert after.unscored == 0
+    assert after.cases[0].by_model == {"m": 1.0}
+
+
+def test_infra_failure_reasons_are_counted(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from quirkbench.scoring import score_run
+    from quirkbench.store import RunStore
+
+    case = _code_case(tmp_path)
+    with RunStore(tmp_path, "r") as store:
+        store.append_generation(_gen_row("g0", "def double(x):\n    return x * 2\n"))
+        summary = score_run(store, [case], executor=_SwitchableExecutor("infra"), fingerprint="fp")
+    assert summary.infra_details == {"spawn failed": 1}

@@ -236,6 +236,8 @@ def _cmd_score(args: argparse.Namespace) -> int:
             f"  基盤失敗で採点していない: {summary.infra} 件。"
             "原因を取り除いて qb score を回し直すと再採点される"
         )
+        for reason, count in sorted(summary.infra_details.items()):
+            print(f"    {reason or '理由なし'}: {count} 件")
     # 部分的な結果を成功として返さない。
     # - 基盤失敗と未実装 kind は、採点されていない行が残っている
     # - `generation_errors` は入れない。`qb run` が既に 1 を返すうえ、再開で成功した生成の
@@ -294,6 +296,12 @@ def _cmd_report(args: argparse.Namespace) -> int:
             f"  警告: 現行のケース定義と合わない生成が {agg.stale} 件。集計から除いた",
             file=sys.stderr,
         )
+    if agg.unrecovered_errors:
+        print(
+            f"  警告: 再開しても成功していない生成失敗が {agg.unrecovered_errors} 件。"
+            "qb run を回し直すこと",
+            file=sys.stderr,
+        )
     for case_id in agg.stale_only:
         print(
             f"  警告: 現行のケース定義で作った生成が 1 件も無いケース {case_id}。"
@@ -306,7 +314,7 @@ def _cmd_report(args: argparse.Namespace) -> int:
             f"  警告: モデル間で件数が揃っていないケース {item.case_id}: {counts}", file=sys.stderr
         )
     # report.md と compare.md は書いたうえで、部分的な結果は成功として返さない
-    return 1 if (agg.unscored or agg.stale_only or agg.uneven) else 0
+    return 1 if (agg.unscored or agg.stale_only or agg.uneven or agg.unrecovered_errors) else 0
 
 
 def _cmd_stability(args: argparse.Namespace) -> int:

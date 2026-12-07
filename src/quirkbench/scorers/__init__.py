@@ -102,6 +102,18 @@ class InfraFailure(RuntimeError):
     """
 
 
+def is_infra_score_row(row: dict[str, Any]) -> bool:
+    """基盤失敗が 0 点の行として書かれたものか（`sub_metrics.verdict == "infra"`）。
+
+    `InfraFailure` の修正は**新しく書く行にしか効かない**。修正前の run には
+    この形の行が残っており、`score_run` は採点済みとして飛ばし、レポートは 0 点として拾う。
+    **`SCORER_VERSION` を上げて解決しない**: 基盤が壊れたままだと新しい行は書かれず、
+    古い 0 点行が最大版として拾われ続ける。行を無いものとして扱う側で直す。
+    """
+    sub = row.get("sub_metrics")
+    return isinstance(sub, dict) and sub.get("verdict") == "infra"
+
+
 class ExecutorRequired(RuntimeError):
     """実行採点なのに実行器が渡されていない。
 

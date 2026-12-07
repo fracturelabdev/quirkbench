@@ -701,6 +701,90 @@ def test_stale_judgement_uses_all_cases_for_a_subset(tmp_path) -> None:
     assert aggregate(store, subset, all_cases=cases).models == ["m1"]
 
 
+# ------------------------------------------------- 回復していない生成失敗
+
+
+def _error_row(gen_id, case, model="m1", seed=0, **extra):
+    return {
+        "gen_id": gen_id,
+        "model": model,
+        "model_digest": f"digest-{model}",
+        "case_id": case.id,
+        "prompt_hash": case.prompt_hash,
+        "options_hash": case.options_hash,
+        "seed": seed,
+        "attempt": 0,
+        "error": "timeout",
+        **extra,
+    }
+
+
+def test_unrecovered_errors_count_keys_without_a_success(tmp_path) -> None:
+    cases = cases_for(["a"])
+    case = cases[0]
+    store = _write_hashed(tmp_path, [("m1", "a", 1.0, {"seed": 1, "attempt": 0})], cases)
+    # seed 1 は同じキーの成功行がある。seed 2 は 2 回失敗しても 1 件。seed 3 は別モデル
+    store.append_generation(_error_row("e1", case, seed=1))
+    store.append_generation(_error_row("e2", case, seed=2))
+    store.append_generation(_error_row("e2b", case, seed=2))
+    store.append_generation(_error_row("e3", case, model="m2", seed=3))
+    agg = aggregate(store, cases)
+    assert agg.generation_errors == 4
+    assert agg.unrecovered_errors == 2
+
+
+def test_unrecovered_errors_skip_stale_and_unknown_cases(tmp_path) -> None:
+    cases = cases_for(["a", "b"])
+    store = _write_hashed(tmp_path, [("m1", "a", 1.0, {})], cases)
+    store.append_generation(_error_row("e1", cases[0], prompt_hash="OLD"))
+    store.append_generation(_error_row("e2", cases[1]))
+    assert aggregate(store, cases[:1], all_cases=cases).unrecovered_errors == 0
+    assert aggregate(store, cases).unrecovered_errors == 1
+
+
+def test_unrecovered_errors_count_rows_without_a_key_one_by_one(tmp_path) -> None:
+    cases = cases_for(["a"])
+    store = _write_hashed(tmp_path, [("m1", "a", 1.0, {})], cases)
+    for gen_id in ("e1", "e2"):
+        store.append_generation({"gen_id": gen_id, "case_id": "a", "error": "x"})
+    assert aggregate(store, cases).unrecovered_errors == 2
+
+
+# ------------------------------------------------- 過去の基盤失敗の 0 点行
+
+
+def test_old_infra_score_rows_are_unscored_not_zero(tmp_path) -> None:
+    """修正前に 0 点の行として書かれた基盤失敗は、スコアに入れず未採点に数える。"""
+    cases = cases_for(["a"])
+    store = _write_hashed(tmp_path, [("m1", "a", 1.0, {})], cases)
+    store.append_generation(
+        {
+            "gen_id": "gx",
+            "model": "m2",
+            "model_digest": "digest-m2",
+            "ollama_version": "0.32.13",
+            "case_id": "a",
+            "seed": 1,
+            "prompt_hash": cases[0].prompt_hash,
+            "options_hash": cases[0].options_hash,
+            "response": "x",
+        }
+    )
+    store.append_score(
+        {
+            "gen_id": "gx",
+            "ts": "2026-08-26T00:00:00+00:00",
+            "scorer_version": 9,
+            "check_hash": cases[0].check_hash,
+            "score": 0.0,
+            "sub_metrics": {"verdict": "infra"},
+        }
+    )
+    agg = aggregate(store, cases)
+    assert agg.unscored == 1
+    assert agg.cases[0].by_model == {"m1": 1.0}
+
+
 # ------------------------------------------------- モデル間で件数が揃わないケース
 
 

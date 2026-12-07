@@ -13,7 +13,8 @@ import statistics
 from dataclasses import dataclass, field
 from typing import Any
 
-from .. import failures
+from .. import failures, scorers
+from .. import keys as _keys
 from ..cases import Case
 from ..store import RunStore
 
@@ -125,6 +126,10 @@ class Aggregation:
     #: stale の件数だけなら作り直し後も古い行が残って永久に出るが、こちらは
     #: **集計に出ていないケース**で、`qb run` で作り直すまで消えない
     stale_only: list[str] = field(default_factory=list)
+    #: 再開しても成功していない生成失敗の数（完了キーの種類数）。`generation_errors` は
+    #: error 行の総数で、再開で成功した過去の失敗行も含むので、終了コードには使えない。
+    #: 全モデルが同じ数だけ失敗すると `uneven` にも出ないので、別に数える
+    unrecovered_errors: int = 0
     #: 件数がモデル間で揃っていないケース（ケース名順）。残差は「そのケースに居るモデルだけ」で
     #: 平均を取るので、件数の差は集計値からは見えない。集計値は変えず、名指しだけする
     uneven: list[UnevenCase] = field(default_factory=list)
@@ -150,6 +155,9 @@ def _pick_scores(
             continue
         case = by_id.get(str(gen.get("case_id")))
         if case is None or row.get("check_hash") != case.check_hash:
+            continue
+        # 過去に 0 点として書かれた基盤失敗は、採点が無いものとして扱う
+        if scorers.is_infra_score_row(row):
             continue
         key = str(row["gen_id"])
         current = best.get(key)
@@ -177,6 +185,36 @@ def is_stale(gen: dict[str, Any], by_id: dict[str, Case]) -> bool:
         if key in gen and gen[key] != current:
             return True
     return False
+
+
+def _count_unrecovered(
+    raw: list[dict[str, Any]], by_id: dict[str, Case], stale_by_id: dict[str, Case]
+) -> int:
+    """error 行のうち、同じ完了キーの成功行が無いものを、キーの種類数で数える。
+
+    キーが作れない行は 1 行 1 件。`by_id` に無いケースと stale な行は数えない
+    （作り直しても現行の結果に影響しない）。
+    """
+    succeeded = {
+        _keys.completion_key(parts)
+        for r in raw
+        if not r.get("error") and (parts := _keys.key_parts_from_row(r)) is not None
+    }
+    pending: set[_keys.CompletionKey] = set()
+    unkeyed = 0
+    for r in raw:
+        if not r.get("error") or str(r.get("case_id")) not in by_id:
+            continue
+        if is_stale(r, stale_by_id):
+            continue
+        parts = _keys.key_parts_from_row(r)
+        if parts is None:
+            unkeyed += 1
+            continue
+        key = _keys.completion_key(parts)
+        if key not in succeeded:
+            pending.add(key)
+    return len(pending) + unkeyed
 
 
 def _check_consistency(generations: dict[str, dict[str, Any]]) -> str:
@@ -271,6 +309,7 @@ def aggregate(
         unscored=unscored,
         stale=stale,
         stale_only=stale_only,
+        unrecovered_errors=_count_unrecovered(raw, by_id, stale_by_id),
         total_generations=len(raw),
         generation_errors=errors,
         ollama_version=version,
