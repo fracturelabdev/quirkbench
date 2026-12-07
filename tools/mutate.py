@@ -756,6 +756,30 @@ BOUNDARY = [
         "    if returncode in _KILL_RETURNCODES:",
         "    if False:",
     ),
+    (
+        "sandbox/executor.py",
+        "タイムアウト後の 2 回目の communicate に上限を置かない",
+        "                out, err = proc.communicate(timeout=_POST_KILL_DRAIN_SECONDS)",
+        "                out, err = proc.communicate()",
+    ),
+    (
+        "sandbox/executor.py",
+        "パイプが閉じない子を infra でなく exec_timeout で確定する",
+        '                    verdict="infra",\n                    detail=(\n                        "タイムアウト',
+        '                    verdict="exec_timeout",\n                    detail=(\n                        "タイムアウト',
+    ),
+    (
+        "sandbox/executor.py",
+        "上限超過後にパイプを閉じない",
+        "                        pipe.close()",
+        "                        pass",
+    ),
+    (
+        "sandbox/executor.py",
+        "kill 時の ProcessLookupError を握らない（子が先に終了すると採点が中断する）",
+        "            except ProcessLookupError:\n                # 直前に自分で終了していた",
+        "            except ZeroDivisionError:\n                # 直前に自分で終了していた",
+    ),
 ]
 
 boundary_mode = "--boundary" in sys.argv

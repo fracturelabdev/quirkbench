@@ -28,6 +28,10 @@ _KILL_RETURNCODES = frozenset({-9, -24})
 _SCAN_MAX_ENTRIES = 10_000
 _SCAN_MAX_SECONDS = 2.0
 
+#: 打ち切って殺した後にパイプの EOF を待つ上限（秒）。子が自分のグループを抜けて
+#: パイプを握り続けると EOF が来ない。
+_POST_KILL_DRAIN_SECONDS = 5
+
 _CHILD = Path(__file__).with_name("_child.py")
 
 
@@ -254,8 +258,33 @@ class SandboxExecutor:
         try:
             out, err = proc.communicate(timeout=timeout_seconds)
         except subprocess.TimeoutExpired:
-            os.killpg(os.getpgid(proc.pid), 9)
-            out, err = proc.communicate()
+            try:
+                os.killpg(os.getpgid(proc.pid), 9)
+            except ProcessLookupError:
+                # 直前に自分で終了していた。既に居ないなら殺す目的は達している
+                pass
+            try:
+                out, err = proc.communicate(timeout=_POST_KILL_DRAIN_SECONDS)
+            except subprocess.TimeoutExpired:
+                # 生成コードが fork して ``os.setsid()`` でグループを抜け、継承した
+                # stdout/stderr を握ったまま眠っている。EOF を待つと親が止まり続ける。
+                # **``exec_timeout`` にしない** — 判定を確定するとキャッシュに残る。
+                # ``infra`` は母数外でキャッシュされず、次回また試される
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+                for pipe in (proc.stdout, proc.stderr):
+                    if pipe is not None:
+                        pipe.close()
+                return ExecOutcome(
+                    verdict="infra",
+                    detail=(
+                        "タイムアウト後もパイプが閉じなかった"
+                        f"（{_POST_KILL_DRAIN_SECONDS} 秒待った）"
+                    ),
+                    returncode=proc.poll(),
+                )
 
         lines = _read_result(result_path)
         if canary is not None:

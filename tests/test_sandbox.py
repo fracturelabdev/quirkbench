@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import sys
+from typing import ClassVar
 
 import pytest
 
@@ -231,3 +232,137 @@ def test_positive_control(reference: str, should_fail: bool) -> None:
     case = parse_case(raw, Path("t.yaml"))
     broken = verify_positive_controls(select_executor(), [case])
     assert bool(broken) is should_fail
+
+
+# ------------------------------------------- タイムアウト後の待ちに上限を置く（A8）
+
+_SETSID_SLEEPER = (
+    "import os, time\n"
+    "if os.fork() == 0:\n"
+    "    os.setsid()\n"
+    "    time.sleep(20)\n"
+    "    os._exit(0)\n"
+    "def double(x):\n"
+    "    while True:\n"
+    "        pass\n"
+)
+
+
+@darwin_only
+def test_setsid_child_holding_pipes_does_not_stall_the_parent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """fork して ``setsid`` でグループを抜け、パイプを握って眠る解答でも親は返る。
+
+    修正前は 2 回目の ``communicate()`` が EOF を待ち、子が眠り終える（20 秒）まで止まった。
+    **テスト自体に上限を掛ける**（別スレッドで走らせて join する）。無限に待たないため。
+    """
+    import threading
+    import time
+
+    from quirkbench.sandbox import executor as executor_module
+
+    monkeypatch.setattr(executor_module, "_POST_KILL_DRAIN_SECONDS", 1)
+    box: list[object] = []
+    started = time.monotonic()
+    worker = threading.Thread(
+        target=lambda: box.append(_run(SandboxExecutor(), _SETSID_SLEEPER, timeout=1)),
+        daemon=True,
+    )
+    worker.start()
+    worker.join(timeout=10)
+    assert not worker.is_alive(), "親が子のパイプ保持で止まった"
+    assert time.monotonic() - started < 10
+    outcome = box[0]
+    assert outcome.verdict == "infra"  # type: ignore[attr-defined]
+    assert "パイプ" in outcome.detail  # type: ignore[attr-defined]
+
+
+class _FakePipe:
+    def __init__(self) -> None:
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _StuckPopen:
+    """``communicate`` が毎回 ``TimeoutExpired`` を送出する（パイプが閉じない子）。"""
+
+    instances: ClassVar[list[_StuckPopen]] = []
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        self.pid = 4242
+        self.returncode: int | None = None
+        self.stdout = _FakePipe()
+        self.stderr = _FakePipe()
+        self.killed = False
+        self.timeouts: list[float | None] = []
+        _StuckPopen.instances.append(self)
+
+    def communicate(self, timeout: float | None = None) -> tuple[bytes, bytes]:
+        import subprocess
+
+        self.timeouts.append(timeout)
+        raise subprocess.TimeoutExpired("cmd", timeout or 0)
+
+    def kill(self) -> None:
+        self.killed = True
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+
+def test_stuck_pipes_return_infra_with_bounded_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """2 回目の ``communicate`` に上限があり、超えたら殺してパイプを閉じ ``infra`` を返す。
+
+    ``exec_timeout`` ではない — 確定した判定はキャッシュに残る。``infra`` は残らない。
+    """
+    from quirkbench.sandbox import executor as executor_module
+
+    _StuckPopen.instances.clear()
+    monkeypatch.setattr(executor_module.subprocess, "Popen", _StuckPopen)
+    monkeypatch.setattr(executor_module.os, "getpgid", lambda pid: pid)
+    monkeypatch.setattr(executor_module.os, "killpg", lambda pgid, sig: None)
+
+    outcome = _run(SandboxExecutor(use_sandbox=False), "def double(x):\n    return x\n", timeout=3)
+
+    proc = _StuckPopen.instances[0]
+    assert outcome.verdict == "infra"
+    assert "パイプ" in outcome.detail
+    assert proc.timeouts == [3, executor_module._POST_KILL_DRAIN_SECONDS]
+    assert proc.killed
+    assert proc.stdout.closed and proc.stderr.closed
+
+
+class _ExitedPopen:
+    """タイムアウトの直後に子が終了していた（``getpgid`` が ``ProcessLookupError``）。"""
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        self.pid = 4243
+        self.returncode: int | None = None
+        self.calls = 0
+
+    def communicate(self, timeout: float | None = None) -> tuple[bytes, bytes]:
+        import subprocess
+
+        self.calls += 1
+        if self.calls == 1:
+            raise subprocess.TimeoutExpired("cmd", timeout or 0)
+        self.returncode = -9
+        return b"out", b"err"
+
+
+def test_child_gone_before_kill_does_not_abort_scoring(monkeypatch: pytest.MonkeyPatch) -> None:
+    from quirkbench.sandbox import executor as executor_module
+
+    def gone(pid: int) -> int:
+        raise ProcessLookupError
+
+    monkeypatch.setattr(executor_module.subprocess, "Popen", _ExitedPopen)
+    monkeypatch.setattr(executor_module.os, "getpgid", gone)
+
+    outcome = _run(SandboxExecutor(use_sandbox=False), "def double(x):\n    return x\n", timeout=3)
+
+    assert outcome.verdict == "exec_timeout"
+    assert outcome.stdout_tail == "out"
