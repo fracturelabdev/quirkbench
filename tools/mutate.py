@@ -868,8 +868,14 @@ M += [
     (
         "report/aggregate.py",
         "stale_only_models を常に空にする（作り直していないモデルが列ごと黙って消える）",
-        '        for m in {str(g.get("model")) for g in stale_rows} - current_models\n',
+        "        for m in stale_models - current_models\n",
         "        for m in set[str]()\n",
+    ),
+    (
+        "report/aggregate.py",
+        "古い定義での失敗行しか無いモデルを名指ししない（列ごと消える）",
+        "for g in stale_rows} | stale_failed_models",
+        "for g in stale_rows}",
     ),
     (
         "cli.py",

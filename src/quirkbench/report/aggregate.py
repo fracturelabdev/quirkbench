@@ -336,18 +336,20 @@ def aggregate(store: RunStore, cases: list[Case]) -> Aggregation:
     current_ids = {str(g.get("case_id")) for g in generations.values()}
     # 古い定義での**失敗行**も「行があった」証拠に数える。失敗行は stale なので
     # 回復していない失敗に入らず、成功行が無いので表にも出ない。ここで拾わないと消える
-    stale_failed_ids = {
-        str(r.get("case_id"))
-        for r in raw
-        if r.get("error") and str(r.get("case_id")) in by_id and is_stale(r, by_id)
-    }
+    stale_failed = [
+        r for r in raw if r.get("error") and str(r.get("case_id")) in by_id and is_stale(r, by_id)
+    ]
+    stale_failed_ids = {str(r.get("case_id")) for r in stale_failed}
+    stale_failed_models = {str(r.get("model")) for r in stale_failed}
     stale_only = sorted(
         ({str(g.get("case_id")) for g in stale_rows} | stale_failed_ids) - current_ids
     )
     current_models = {str(g.get("model")) for g in generations.values()}
+    # ケース側は別のモデルの現行の成功で消えるので、モデル側でも失敗行を数える
+    stale_models = {str(g.get("model")) for g in stale_rows} | stale_failed_models
     stale_only_models = sorted(
         m
-        for m in {str(g.get("model")) for g in stale_rows} - current_models
+        for m in stale_models - current_models
         # 外したモデルは名指ししない。meta が無ければ区別できないので全部出す
         if not intended or m in intended
     )

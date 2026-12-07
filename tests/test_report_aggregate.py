@@ -691,6 +691,24 @@ def test_stale_only_names_a_case_whose_only_rows_are_stale_failures(tmp_path) ->
     assert agg.unrecovered_errors == 0
 
 
+def test_stale_only_models_names_a_model_whose_only_rows_are_stale_failures(tmp_path) -> None:
+    """古い定義での失敗行しか無いモデルも名指しする（ケース側と同じ理由）。
+
+    ケース側は、別のモデルの現行の成功があると消える。モデル側で拾わないと列ごと消える。
+    直近の実行が対象から外したモデルは名指ししない。
+    """
+    cases = cases_for(["a"])
+    store = _write_hashed(tmp_path, [("m1", "a", 1.0, {})], cases)
+    store.append_generation(_error_row("e1", cases[0], model="m1", prompt_hash="OLD"))
+    store.append_generation(_error_row("e2", cases[0], model="m2", prompt_hash="OLD"))
+    store.append_generation({**_error_row("e3", cases[0], model="m3"), "case_id": "gone"})
+    agg = aggregate(store, cases)
+    assert agg.stale_only == []
+    assert agg.stale_only_models == ["m2"]
+    store.write_meta({"models": {"m1": {}}})
+    assert aggregate(store, cases).stale_only_models == []
+
+
 def test_stale_only_is_counted_within_the_given_cases(tmp_path) -> None:
     cases = cases_for(["a", "b"])
     store = _write_hashed(
