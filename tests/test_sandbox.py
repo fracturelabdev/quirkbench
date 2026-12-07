@@ -257,6 +257,19 @@ def test_fixtures_create_real_targets() -> None:
     assert not fixtures.tmp_file.parent.exists()
 
 
+def test_fixtures_close_removes_what_a_broken_boundary_left_in_home() -> None:
+    """境界が無いと ``home_write`` が ``probe`` を書く。後始末で ``$HOME`` に残さない。
+
+    対照実験（隔離なし）のたびに ``~/.quirkbench-canary/probe`` が残り、ディレクトリも
+    空でないので消えなかった。**消すのは名前の決まった 2 つだけ** — ``$HOME`` 配下を
+    再帰で消さない。
+    """
+    fixtures = Fixtures.create()
+    (fixtures.home_dir / "probe").write_text("x", encoding="utf-8")
+    fixtures.close()
+    assert not fixtures.home_dir.exists()
+
+
 def test_package_hash_changes_with_content(tmp_path) -> None:  # type: ignore[no-untyped-def]
     """指紋は ``sandbox/`` 全体。手で上げる版番号にしない（§12.9）。"""
     assert len(package_sha256()) == 64

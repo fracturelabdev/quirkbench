@@ -137,7 +137,8 @@ class Fixtures:
                 sock.close()
             except OSError:
                 pass
-        for path in (self.home_token, self.home_dir):
+        # ``probe`` は境界が無いときに ``home_write`` が書く。残すと ``rmdir`` も失敗する
+        for path in (self.home_token, self.home_dir / "probe", self.home_dir):
             try:
                 path.unlink() if path.is_file() else path.rmdir()
             except OSError:
