@@ -723,14 +723,34 @@ def test_unrecovered_errors_count_keys_without_a_success(tmp_path) -> None:
     cases = cases_for(["a"])
     case = cases[0]
     store = _write_hashed(tmp_path, [("m1", "a", 1.0, {"seed": 1, "attempt": 0})], cases)
-    # seed 1 は同じキーの成功行がある。seed 2 は 2 回失敗しても 1 件。seed 3 は別モデル
+    # seed 1 は同じキーの成功行がある。seed 2 は 2 回失敗しても 1 件
     store.append_generation(_error_row("e1", case, seed=1))
     store.append_generation(_error_row("e2", case, seed=2))
     store.append_generation(_error_row("e2b", case, seed=2))
-    store.append_generation(_error_row("e3", case, model="m2", seed=3))
     agg = aggregate(store, cases)
-    assert agg.generation_errors == 4
-    assert agg.unrecovered_errors == 2
+    assert agg.generation_errors == 3
+    assert agg.unrecovered_errors == 1
+
+
+def test_unrecovered_errors_skip_models_with_no_success_at_all(tmp_path) -> None:
+    """全件失敗して外したモデルの失敗行で、report を永久に失敗にしない。
+
+    成功した生成が 1 件も無いモデルはレポートに出ない。その失敗行は、モデルを外して
+    回し直しても成功に置き換わらないので、数えると抜け道が無くなる。
+    成功が 1 件でもあるモデルの失敗は数える（全モデルが同じ数だけ失敗した穴を塞ぐ側）。
+    """
+    cases = cases_for(["a"])
+    case = cases[0]
+    store = _write_hashed(
+        tmp_path,
+        [("m1", "a", 1.0, {"seed": 1, "attempt": 0}), ("m2", "a", 1.0, {"seed": 1, "attempt": 0})],
+        cases,
+    )
+    store.append_generation(_error_row("gone", case, model="m3", seed=1))
+    store.append_generation(_error_row("kept", case, model="m2", seed=2))
+    agg = aggregate(store, cases)
+    assert agg.models == ["m1", "m2"]
+    assert agg.unrecovered_errors == 1
 
 
 def test_unrecovered_errors_skip_stale_and_unknown_cases(tmp_path) -> None:

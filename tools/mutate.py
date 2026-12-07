@@ -957,6 +957,12 @@ M += [
     ),
     (
         "report/aggregate.py",
+        "成功が 1 件も無いモデルの失敗行まで数える（外したモデルで report が永久に失敗する）",
+        '        if "model" in r and str(r["model"]) not in present:',
+        "        if False:",
+    ),
+    (
+        "report/aggregate.py",
         "成功行のある失敗行まで回復していないと数える",
         "        if key not in succeeded:",
         "        if True:",

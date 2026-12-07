@@ -194,7 +194,14 @@ def _count_unrecovered(
 
     キーが作れない行は 1 行 1 件。`by_id` に無いケースと stale な行は数えない
     （作り直しても現行の結果に影響しない）。
+
+    **成功した生成が 1 件も無いモデルの失敗も数えない。** そのモデルはレポートに出ない。
+    全件失敗したモデルを外して回し直しても失敗行は成功に置き換わらないので、
+    数えると `qb report` が永久に終了コード 1 になり、抜け道が無くなる。
     """
+    present = {
+        str(r.get("model")) for r in raw if not r.get("error") and not is_stale(r, stale_by_id)
+    }
     succeeded = {
         _keys.completion_key(parts)
         for r in raw
@@ -206,6 +213,8 @@ def _count_unrecovered(
         if not r.get("error") or str(r.get("case_id")) not in by_id:
             continue
         if is_stale(r, stale_by_id):
+            continue
+        if "model" in r and str(r["model"]) not in present:
             continue
         parts = _keys.key_parts_from_row(r)
         if parts is None:
