@@ -195,7 +195,10 @@ def is_stale(gen: dict[str, Any], by_id: dict[str, Case]) -> bool:
 
 
 def _count_unrecovered(
-    raw: list[dict[str, Any]], by_id: dict[str, Case], intended: set[str]
+    raw: list[dict[str, Any]],
+    by_id: dict[str, Case],
+    intended: set[str],
+    digests: dict[str, str],
 ) -> int:
     """error 行のうち、同じ完了キーの成功行が無いものを、キーの種類数で数える。
 
@@ -207,6 +210,10 @@ def _count_unrecovered(
     数えないと、片方のモデルだけ全件失敗した run が、そのモデルを欠いたまま成功になる。
     一律に数えると、全件失敗したモデルを外して回し直しても失敗行は成功に置き換わらないので、
     `qb report` が永久に終了コード 1 になる。外したモデルは `meta.json` から消える。
+
+    **置き換え済みの digest での失敗も数えない**（``digests`` は `meta.json` の現在の値）。
+    完了キーには digest が入るので、モデルを更新して作り直した成功は、旧 digest の失敗と
+    同じキーにならない。数えると、更新後に全件成功しても永久に終了コード 1 になる。
     """
     present = {
         str(r.get("model"))
@@ -227,6 +234,9 @@ def _count_unrecovered(
             continue
         model = r.get("model")
         if model is not None and str(model) not in present | intended:
+            continue
+        digest = r.get("model_digest")
+        if digest and digests.get(str(model), digest) != digest:
             continue
         parts = _keys.key_parts_from_row(r)
         if parts is None:
@@ -306,6 +316,12 @@ def aggregate(store: RunStore, cases: list[Case]) -> Aggregation:
     （別の ollama_version）だけで、集計ごと `InconsistentRun` になる。
     """
     by_id = {case.id: case for case in cases}
+    # 直近の `qb run` が対象にしたモデルと、その digest。**利用者が外したモデル・
+    # 置き換えた digest の行は追記専用の jsonl から消せない**ので、それを理由に
+    # 終了コードを 1 にし続けないために使う。meta が無い run（手で作ったデータ）では空
+    meta = store.read_meta()
+    intended = set(meta.get("models") or {})
+    digests = {str(k): str(v) for k, v in (meta.get("model_digests") or {}).items()}
     raw, _ = store.generations()
     ok = {str(r["gen_id"]): r for r in raw if not r.get("error")}
     errors = len(raw) - len(ok)
@@ -320,7 +336,12 @@ def aggregate(store: RunStore, cases: list[Case]) -> Aggregation:
     current_ids = {str(g.get("case_id")) for g in generations.values()}
     stale_only = sorted({str(g.get("case_id")) for g in stale_rows} - current_ids)
     current_models = {str(g.get("model")) for g in generations.values()}
-    stale_only_models = sorted({str(g.get("model")) for g in stale_rows} - current_models)
+    stale_only_models = sorted(
+        m
+        for m in {str(g.get("model")) for g in stale_rows} - current_models
+        # 外したモデルは名指ししない。meta が無ければ区別できないので全部出す
+        if not intended or m in intended
+    )
     version = _check_consistency(generations)
 
     score_rows, _ = store.scores()
@@ -335,9 +356,7 @@ def aggregate(store: RunStore, cases: list[Case]) -> Aggregation:
         stale_only=stale_only,
         stale_only_models=stale_only_models,
         undefined=undefined,
-        unrecovered_errors=_count_unrecovered(
-            raw, by_id, intended=set(store.read_meta().get("models") or {})
-        ),
+        unrecovered_errors=_count_unrecovered(raw, by_id, intended, digests),
         total_generations=len(raw),
         generation_errors=errors,
         ollama_version=version,

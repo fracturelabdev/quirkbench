@@ -783,15 +783,21 @@ M += [
     ),
     (
         "cli.py",
-        "qb score が定義の無い生成を見ても 0 で終わる",
-        "    if summary.missing_cases and not narrowed:",
-        "    if False:",
+        "qb score が定義の無い生成で失敗する（ケースを消した run が永久に 1 になる）",
+        "    incomplete = bool(summary.infra or summary.unsupported)",
+        "    incomplete = bool(summary.infra or summary.unsupported or summary.missing_cases)",
     ),
     (
-        "cli.py",
-        "qb score が絞り込み時も missing_cases で失敗する",
-        "    narrowed = bool(args.dims or args.ids)",
-        "    narrowed = False",
+        "report/aggregate.py",
+        "外したモデルまで「現行の生成が無いモデル」として名指しする（外したあとも永久に 1 になる）",
+        "        if not intended or m in intended\n",
+        "        if True\n",
+    ),
+    (
+        "report/aggregate.py",
+        "置き換え済みの digest の失敗まで数える（モデル更新後に永久に 1 になる）",
+        "        if digest and digests.get(str(model), digest) != digest:",
+        "        if False:",
     ),
     (
         "cli.py",
@@ -862,8 +868,8 @@ M += [
     (
         "report/aggregate.py",
         "stale_only_models を常に空にする（作り直していないモデルが列ごと黙って消える）",
-        '    stale_only_models = sorted({str(g.get("model")) for g in stale_rows} - current_models)',
-        "    stale_only_models: list[str] = []",
+        '        for m in {str(g.get("model")) for g in stale_rows} - current_models\n',
+        "        for m in set[str]()\n",
     ),
     (
         "cli.py",
@@ -970,8 +976,8 @@ M += [
     (
         "report/aggregate.py",
         "回復していない生成失敗を常に 0 にする",
-        "unrecovered_errors=_count_unrecovered(\n",
-        "unrecovered_errors=0 and _count_unrecovered(\n",
+        "unrecovered_errors=_count_unrecovered(raw, by_id, intended, digests),",
+        "unrecovered_errors=0,",
     ),
     (
         "report/aggregate.py",
@@ -1062,9 +1068,15 @@ BOUNDARY = [
     ),
     (
         "sandbox/executor.py",
-        "パイプが閉じない子を exec_timeout でなく infra にする（採点されず毎回やり直しになる）",
-        '                    verdict="exec_timeout",\n                    detail=(\n                        "タイムアウト',
-        '                    verdict="infra",\n                    detail=(\n                        "タイムアウト',
+        "回収できない子を exec_timeout でなく infra にする（採点されず毎回やり直しになる）",
+        '                        verdict="exec_timeout",\n                        detail=(\n                            "タイムアウト',
+        '                        verdict="infra",\n                        detail=(\n                            "タイムアウト',
+    ),
+    (
+        "sandbox/executor.py",
+        "子が終了済みでも結果ファイルを読まず exec_timeout に固定する（正解が 0 点でキャッシュに残る）",
+        "                if proc.poll() is None:",
+        "                if True:",
     ),
     (
         "sandbox/executor.py",

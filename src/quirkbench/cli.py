@@ -242,12 +242,11 @@ def _cmd_score(args: argparse.Namespace) -> int:
     # - 基盤失敗と未実装 kind は、採点されていない行が残っている
     # - `generation_errors` は入れない。`qb run` が既に 1 を返すうえ、再開で成功した生成の
     #   過去の失敗行も数えるので、入れると一度失敗した run が永久に 1 になる
-    # - `missing_cases` は `--dims` / `--ids` で絞っていないときだけ。絞ると対象外の生成が
-    #   必ず missing になるので、それは失敗ではない
-    narrowed = bool(args.dims or args.ids)
+    # - `missing_cases` も入れない（上で件数は出す）。ケースを消した・改名した run では
+    #   その行は追記専用の jsonl から消えず、採点をやり直しても永久に 1 になる。
+    #   `--dims` / `--ids` で絞ったときは対象外の生成が必ずここに入る。
+    #   `qb report` が定義に無い生成（`undefined`）を警告に留めるのと揃える
     incomplete = bool(summary.infra or summary.unsupported)
-    if summary.missing_cases and not narrowed:
-        incomplete = True
     return 1 if incomplete else 0
 
 

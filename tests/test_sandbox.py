@@ -275,7 +275,44 @@ def test_setsid_child_holding_pipes_does_not_stall_the_parent(
     assert time.monotonic() - started < 10
     outcome = box[0]
     assert outcome.verdict == "exec_timeout"  # type: ignore[attr-defined]
-    assert "パイプ" in outcome.detail  # type: ignore[attr-defined]
+
+
+_SETSID_PASSER = (
+    "import os, time\n"
+    "if os.fork() == 0:\n"
+    "    os.setsid()\n"
+    "    time.sleep(20)\n"
+    "    os._exit(0)\n"
+    "def double(x):\n"
+    "    return x * 2\n"
+)
+
+
+@darwin_only
+def test_a_passing_answer_is_not_zeroed_by_a_child_holding_pipes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """正しく終わった解答は、孫がパイプを握っていても結果ファイルで判定する。
+
+    孫が握っていると ``communicate`` は EOF を待ったまま上限に達する。そこで結果ファイルを
+    読まずに ``exec_timeout`` を返すと、**正解が 0 点で確定してキャッシュに残る**
+    （待ちに上限を置く前は、孫が終わるまで待ってから正しく ``pass`` と判定していた）。
+    """
+    import threading
+
+    from quirkbench.sandbox import executor as executor_module
+
+    monkeypatch.setattr(executor_module, "_POST_KILL_DRAIN_SECONDS", 1)
+    box: list[object] = []
+    worker = threading.Thread(
+        target=lambda: box.append(_run(SandboxExecutor(), _SETSID_PASSER, timeout=3)),
+        daemon=True,
+    )
+    worker.start()
+    worker.join(timeout=15)
+    assert not worker.is_alive(), "親が子のパイプ保持で止まった"
+    assert box[0].verdict == "pass"  # type: ignore[attr-defined]
+    assert box[0].workdir_scan == "complete"  # type: ignore[attr-defined]
 
 
 class _FakePipe:
@@ -334,6 +371,33 @@ def test_stuck_pipes_return_exec_timeout_with_bounded_wait(monkeypatch: pytest.M
     assert "パイプ" in outcome.detail
     assert proc.timeouts == [3, executor_module._POST_KILL_DRAIN_SECONDS]
     assert proc.killed
+    assert proc.stdout.closed and proc.stderr.closed
+
+
+class _StuckButExitedPopen(_StuckPopen):
+    """パイプは閉じないが、子自身は終了している（孫が握っている）。"""
+
+    def poll(self) -> int | None:
+        return 0
+
+
+def test_stuck_pipes_with_an_exited_child_are_classified_from_the_result_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """子が終了済みなら ``exec_timeout`` に固定せず、通常の判定（結果ファイル）へ進む。"""
+    from quirkbench.sandbox import executor as executor_module
+
+    _StuckPopen.instances.clear()
+    monkeypatch.setattr(executor_module.subprocess, "Popen", _StuckButExitedPopen)
+    monkeypatch.setattr(executor_module.os, "getpgid", lambda pid: pid)
+    monkeypatch.setattr(executor_module.os, "killpg", lambda pgid, sig: None)
+
+    outcome = _run(SandboxExecutor(use_sandbox=False), "def double(x):\n    return x\n", timeout=3)
+
+    proc = _StuckPopen.instances[0]
+    # スタブは子を起動しないので結果ファイルは空 = 通常の判定では「子が起動していない」
+    assert outcome.verdict == "infra"
+    assert outcome.workdir_scan == "complete"
     assert proc.stdout.closed and proc.stderr.closed
 
 

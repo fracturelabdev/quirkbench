@@ -500,15 +500,20 @@ def test_score_exits_0_when_everything_was_scored(tmp_path):
     assert cli.main(_score_argv(cases, runs)) == 0
 
 
-def test_score_missing_cases_fail_only_when_not_narrowed(tmp_path):
-    """絞らないのに定義の無い生成があれば失敗。絞ったときは対象外が必ず missing になる。"""
+def test_score_does_not_fail_on_generations_of_removed_cases(tmp_path, capsys):
+    """定義の無い生成は件数を出すだけで、失敗にしない。
+
+    ケースを消したり改名したりした run では、その行は追記専用の jsonl から消えない。
+    失敗にすると採点をやり直しても永久に 1 になる（`qb report` の `undefined` と揃える）。
+    """
     cases, runs = tmp_path / "cases", tmp_path / "runs"
     _write_case(cases)
     _write_generation(runs, '{"age": 42}')
     _append_generation(
         runs, {"gen_id": "g2", "case_id": "gone", "response": "x", "done_reason": "stop"}
     )
-    assert cli.main(_score_argv(cases, runs)) == 1
+    assert cli.main(_score_argv(cases, runs)) == 0
+    assert "ケース定義が見つからない 'gone': 1 件" in capsys.readouterr().out
     assert cli.main(_score_argv(cases, runs, "--ids", "c1")) == 0
     assert cli.main(_score_argv(cases, runs, "--dims", "instruct")) == 0
 

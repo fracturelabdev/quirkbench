@@ -719,6 +719,25 @@ def test_models_with_only_stale_rows_are_named(tmp_path) -> None:
     assert agg.uneven == []
     assert agg.stale_only == []
     assert agg.stale_only_models == ["m2"]
+    # 直近の `qb run` が m2 を対象から外していれば、名指ししない（外したモデルで永久に失敗しない）
+    store.write_meta({"models": {"m1": {}}})
+    assert aggregate(store, cases).stale_only_models == []
+    store.write_meta({"models": {"m1": {}, "m2": {}}})
+    assert aggregate(store, cases).stale_only_models == ["m2"]
+
+
+def test_unrecovered_errors_skip_failures_of_a_replaced_digest(tmp_path) -> None:
+    """モデルを更新して作り直したら、旧 digest での失敗は数えない（完了キーに digest が入る）。"""
+    cases = cases_for(["a"])
+    case = cases[0]
+    store = _write_hashed(tmp_path, [("m1", "a", 1.0, {"seed": 1, "attempt": 0})], cases)
+    store.append_generation(_error_row("old", case, seed=1, model_digest="digest-before-update"))
+    assert aggregate(store, cases).unrecovered_errors == 1
+    store.write_meta({"models": {"m1": {}}, "model_digests": {"m1": "digest-m1"}})
+    assert aggregate(store, cases).unrecovered_errors == 0
+    # 現在の digest での失敗は数える
+    store.append_generation(_error_row("now", case, seed=2))
+    assert aggregate(store, cases).unrecovered_errors == 1
 
 
 # ------------------------------------------------- 回復していない生成失敗
