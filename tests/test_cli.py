@@ -368,7 +368,9 @@ def test_report_warns_about_unscored_generations(tmp_path, capsys):
     rc = cli.main(
         ["report", "--run", "r1", "--cases", str(cases), "--runs", str(runs), "--out", str(out)]
     )
-    assert rc == 0
+    # 部分的な結果は成功として返さない。ただし report.md は書いたうえで 1 を返す
+    assert rc == 1
+    assert (out / "r1" / "report.md").exists()
     assert "採点行が見つからない生成が 4 件" in capsys.readouterr().out
 
 
@@ -450,3 +452,130 @@ def test_gate_audit_without_gated_cases_is_an_error(workspace, capsys):
         == 2
     )
     assert "ゲートを持つケースが無い" in capsys.readouterr().err
+
+
+# ------------------------------------------- 部分的な結果を成功として返さない（終了コード）
+
+
+def _score_argv(cases: Path, runs: Path, *extra: str) -> list[str]:
+    return ["score", "--run", "r1", "--cases", str(cases), "--runs", str(runs), *extra]
+
+
+def _report_argv(cases: Path, runs: Path, out: Path) -> list[str]:
+    return ["report", "--run", "r1", "--cases", str(cases), "--runs", str(runs), "--out", str(out)]
+
+
+def _append_generation(runs: Path, row: dict) -> None:
+    with (runs / "r1" / "generations.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+@pytest.mark.parametrize("field", ["infra", "unsupported"])
+def test_score_exits_1_on_infra_or_unsupported(tmp_path, monkeypatch, capsys, field):
+    from quirkbench.scoring import ScoreSummary
+
+    cases, runs = tmp_path / "cases", tmp_path / "runs"
+    _write_case(cases)
+    _write_generation(runs, '{"age": 42}')
+    summary = ScoreSummary(total=1)
+    if field == "infra":
+        summary.infra = 1
+    else:
+        summary.unsupported = {"k": 1}
+    monkeypatch.setattr(cli, "score_run", lambda *a, **k: summary)
+
+    assert cli.main(_score_argv(cases, runs)) == 1
+    if field == "infra":
+        assert "基盤失敗で採点していない: 1 件" in capsys.readouterr().out
+
+
+def test_score_exits_0_when_everything_was_scored(tmp_path):
+    cases, runs = tmp_path / "cases", tmp_path / "runs"
+    _write_case(cases)
+    _write_generation(runs, '{"age": 42}')
+    assert cli.main(_score_argv(cases, runs)) == 0
+
+
+def test_score_missing_cases_fail_only_when_not_narrowed(tmp_path):
+    """絞らないのに定義の無い生成があれば失敗。絞ったときは対象外が必ず missing になる。"""
+    cases, runs = tmp_path / "cases", tmp_path / "runs"
+    _write_case(cases)
+    _write_generation(runs, '{"age": 42}')
+    _append_generation(
+        runs, {"gen_id": "g2", "case_id": "gone", "response": "x", "done_reason": "stop"}
+    )
+    assert cli.main(_score_argv(cases, runs)) == 1
+    assert cli.main(_score_argv(cases, runs, "--ids", "c1")) == 0
+    assert cli.main(_score_argv(cases, runs, "--dims", "instruct")) == 0
+
+
+def test_score_generation_errors_do_not_change_the_exit_code(tmp_path):
+    """`qb run` が既に 1 を返す。再開で成功した生成の過去の失敗行も数えるので、入れない。"""
+    cases, runs = tmp_path / "cases", tmp_path / "runs"
+    _write_case(cases)
+    _write_generation(runs, '{"age": 42}')
+    _append_generation(runs, {"gen_id": "g2", "case_id": "c1", "error": "timeout"})
+    assert cli.main(_score_argv(cases, runs)) == 0
+
+
+def test_report_exits_1_on_stale_and_names_it_on_stderr(tmp_path, capsys):
+    cases, runs, out = tmp_path / "cases", tmp_path / "runs", tmp_path / "reports"
+    _write_two_cases(cases)
+    _write_profile_run(runs)
+    cli.main(_score_argv(cases, runs))
+    _append_generation(
+        runs,
+        {
+            "gen_id": "old",
+            "model": "m-a",
+            "model_digest": "digest-m-a",
+            "ollama_version": "0.32.13",
+            "case_id": "c1",
+            "seed": 1001,
+            "prompt_hash": "OLD",
+            "response": "x",
+        },
+    )
+    capsys.readouterr()
+
+    assert cli.main(_report_argv(cases, runs, out)) == 1
+    assert (out / "r1" / "report.md").exists()
+    assert (out / "r1" / "compare.md").exists()
+    assert "現行のケース定義と合わない生成が 1 件" in capsys.readouterr().err
+
+
+def test_report_exits_1_on_uneven_and_names_the_case(tmp_path, capsys):
+    cases, runs, out = tmp_path / "cases", tmp_path / "runs", tmp_path / "reports"
+    _write_two_cases(cases)
+    _write_profile_run(runs)
+    _append_generation(
+        runs,
+        {
+            "gen_id": "extra",
+            "model": "m-a",
+            "model_digest": "digest-m-a",
+            "ollama_version": "0.32.13",
+            "case_id": "c1",
+            "seed": 1001,
+            "response": '{"age": 42}',
+            "done_reason": "stop",
+            "eval_count": 20,
+        },
+    )
+    cli.main(_score_argv(cases, runs))
+    capsys.readouterr()
+
+    assert cli.main(_report_argv(cases, runs, out)) == 1
+    err = capsys.readouterr().err
+    assert "c1" in err
+    assert "m-a=2" in err
+    assert "m-b=1" in err
+    assert (out / "r1" / "report.md").exists()
+
+
+def test_report_exits_0_when_complete(tmp_path):
+    cases, runs, out = tmp_path / "cases", tmp_path / "runs", tmp_path / "reports"
+    _write_two_cases(cases)
+    _write_profile_run(runs)
+    cli.main(_score_argv(cases, runs))
+    assert cli.main(_report_argv(cases, runs, out)) == 0

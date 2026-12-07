@@ -236,7 +236,17 @@ def _cmd_score(args: argparse.Namespace) -> int:
             f"  基盤失敗で採点していない: {summary.infra} 件。"
             "原因を取り除いて qb score を回し直すと再採点される"
         )
-    return 0
+    # 部分的な結果を成功として返さない。
+    # - 基盤失敗と未実装 kind は、採点されていない行が残っている
+    # - `generation_errors` は入れない。`qb run` が既に 1 を返すうえ、再開で成功した生成の
+    #   過去の失敗行も数えるので、入れると一度失敗した run が永久に 1 になる
+    # - `missing_cases` は `--dims` / `--ids` で絞っていないときだけ。絞ると対象外の生成が
+    #   必ず missing になるので、それは失敗ではない
+    narrowed = bool(args.dims or args.ids)
+    incomplete = bool(summary.infra or summary.unsupported)
+    if summary.missing_cases and not narrowed:
+        incomplete = True
+    return 1 if incomplete else 0
 
 
 def _cmd_report(args: argparse.Namespace) -> int:
@@ -278,7 +288,19 @@ def _cmd_report(args: argparse.Namespace) -> int:
             print(f"  {dim.dim}: 識別力のあるケースが 0 件なので z を出していない")
         elif not dim.z_is_trusted:
             print(f"  {dim.dim}: 識別力のあるケースが {dim.discriminating_cases} 件。z は要注意")
-    return 0
+    # stale と uneven は集計値からは見えないので、標準エラーにも出す
+    if agg.stale:
+        print(
+            f"  警告: 現行のケース定義と合わない生成が {agg.stale} 件。集計から除いた",
+            file=sys.stderr,
+        )
+    for item in agg.uneven:
+        counts = ", ".join(f"{m}={n}" for m, n in sorted(item.n_by_model.items()))
+        print(
+            f"  警告: モデル間で件数が揃っていないケース {item.case_id}: {counts}", file=sys.stderr
+        )
+    # report.md と compare.md は書いたうえで、部分的な結果は成功として返さない
+    return 1 if (agg.unscored or agg.stale or agg.uneven) else 0
 
 
 def _cmd_stability(args: argparse.Namespace) -> int:
