@@ -35,6 +35,30 @@ BOUNDARY_ARGS = ["tests/test_sandbox.py"]
 
 M = [
     (
+        "ollama.py",
+        "接続断（OSError / HTTPException）を再試行の対象にしない",
+        "            except (OSError, http.client.HTTPException, json.JSONDecodeError) as exc:",
+        "            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:",
+    ),
+    (
+        "ollama.py",
+        "truncate: false を送らない（収まらないプロンプトを黙って切り詰めさせる）",
+        '                "truncate": False,\n',
+        "",
+    ),
+    (
+        "ollama.py",
+        "文脈超過の拒否を PromptTooLong にしない",
+        '                    if path == "/api/generate" and _CONTEXT_REJECTION.encode() in body:',
+        "                    if False:",
+    ),
+    (
+        "runner.py",
+        "PromptTooLong を ContextOverflow に変えない（失敗の行に埋もれる）",
+        "        except PromptTooLong as exc:",
+        "        except ZeroDivisionError as exc:",
+    ),
+    (
         "lint.py",
         "task の検査そのものを呼ばない",
         "    issues.extend(_lint_tasks(cases))\n",
@@ -831,6 +855,30 @@ BOUNDARY = [
         "打ち切りの判定をマーカー判定より後ろに回す",
         "    if returncode in _KILL_RETURNCODES:",
         "    if False:",
+    ),
+    (
+        "sandbox/executor.py",
+        "タイムアウト後の 2 回目の communicate に上限を置かない",
+        "                out, err = proc.communicate(timeout=_POST_KILL_DRAIN_SECONDS)",
+        "                out, err = proc.communicate()",
+    ),
+    (
+        "sandbox/executor.py",
+        "パイプが閉じない子を infra でなく exec_timeout で確定する",
+        '                    verdict="infra",\n                    detail=(\n                        "タイムアウト',
+        '                    verdict="exec_timeout",\n                    detail=(\n                        "タイムアウト',
+    ),
+    (
+        "sandbox/executor.py",
+        "上限超過後にパイプを閉じない",
+        "                        pipe.close()",
+        "                        pass",
+    ),
+    (
+        "sandbox/executor.py",
+        "kill 時の ProcessLookupError を握らない（子が先に終了すると採点が中断する）",
+        "            except ProcessLookupError:\n                # 直前に自分で終了していた",
+        "            except ZeroDivisionError:\n                # 直前に自分で終了していた",
     ),
 ]
 

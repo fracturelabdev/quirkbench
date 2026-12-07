@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import time
 import urllib.error
@@ -22,6 +23,21 @@ DEFAULT_HOST = "http://127.0.0.1:11434"
 
 class OllamaError(RuntimeError):
     """Ollama への呼び出しが最終的に失敗した。"""
+
+
+class PromptTooLong(OllamaError):
+    """プロンプトが ``num_ctx`` に収まらないとサーバが拒否した（``truncate: false`` の結果）。
+
+    **判定はサーバの本文の文字列照合**（``_CONTEXT_REJECTION``）。Ollama が文言を変えると
+    照合が外れ、通常の ``OllamaError`` として生成失敗の行に残る。その場合も
+    ``qb run`` は終了コード 1 で終わるので、黙って通ることはない（切り詰めが
+    素通りするわけではない）。
+    """
+
+
+#: Ollama 0.40.19 の実測: ``{"error":"request (6789 tokens) exceeds the available
+#: context size (4096 tokens), try increasing it"}``（HTTP 400）
+_CONTEXT_REJECTION = "exceeds the available context size"
 
 
 @dataclass(frozen=True)
@@ -66,9 +82,16 @@ class Ollama:
             except urllib.error.HTTPError as exc:
                 # 4xx はこちらの誤りなので、繰り返しても直らない
                 if 400 <= exc.code < 500:
-                    raise OllamaError(f"{path} -> HTTP {exc.code}: {exc.read()[:200]!r}") from exc
+                    body = exc.read()
+                    message = f"{path} -> HTTP {exc.code}: {body[:200]!r}"
+                    if path == "/api/generate" and _CONTEXT_REJECTION.encode() in body:
+                        raise PromptTooLong(message) from exc
+                    raise OllamaError(message) from exc
                 last = exc
-            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            except (OSError, http.client.HTTPException, json.JSONDecodeError) as exc:
+                # urlopen は応答の読み取り中の切断（RemoteDisconnected / ConnectionResetError /
+                # IncompleteRead）を URLError に包まない。URLError・TimeoutError は OSError の
+                # 子。HTTPError も OSError の子なので、上の節が先に来る順序を保つこと
                 last = exc
             if attempt < self.retries:
                 time.sleep(self.backoff * (attempt + 1))
@@ -133,7 +156,16 @@ class Ollama:
             raise ValueError("options に num_ctx が無い。実効値が記録できなくなるため必須")
         return self._request(
             "/api/generate",
-            {"model": model, "prompt": prompt, "stream": False, "options": dict(options)},
+            {
+                "model": model,
+                "prompt": prompt,
+                "stream": False,
+                # **リクエストの最上位**（options の中ではない）。収まらないプロンプトを
+                # 黙って切り詰めさせず 400 で拒否させる。options に入れないので
+                # options_hash が変わらず、既存 run の再開に影響しない
+                "truncate": False,
+                "options": dict(options),
+            },
         )
 
     def embed(self, model: str, inputs: list[str]) -> list[list[float]]:
