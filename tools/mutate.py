@@ -35,6 +35,24 @@ BOUNDARY_ARGS = ["tests/test_sandbox.py"]
 
 M = [
     (
+        "ollama.py",
+        "truncate: false を送らない（収まらないプロンプトを黙って切り詰めさせる）",
+        '                "truncate": False,\n',
+        "",
+    ),
+    (
+        "ollama.py",
+        "文脈超過の拒否を PromptTooLong にしない",
+        '                    if path == "/api/generate" and _CONTEXT_REJECTION.encode() in body:',
+        "                    if False:",
+    ),
+    (
+        "runner.py",
+        "PromptTooLong を ContextOverflow に変えない（失敗の行に埋もれる）",
+        "        except PromptTooLong as exc:",
+        "        except ZeroDivisionError as exc:",
+    ),
+    (
         "lint.py",
         "task の検査そのものを呼ばない",
         "    issues.extend(_lint_tasks(cases))\n",

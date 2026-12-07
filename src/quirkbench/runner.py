@@ -19,7 +19,7 @@ from typing import Any
 from . import keys
 from .cases import Case
 from .clock import now_iso
-from .ollama import ModelInfo, Ollama, OllamaError
+from .ollama import ModelInfo, Ollama, OllamaError, PromptTooLong
 from .store import RunStore
 
 
@@ -28,16 +28,17 @@ class DigestDrift(RuntimeError):
 
 
 class ContextOverflow(RuntimeError):
-    """プロンプトが ``num_ctx`` に収まらず、**黙って切り詰められた**（§15.2）。
+    """プロンプトが ``num_ctx`` に収まらない（§15.2）。生成失敗の行として記録して先へ進まない。
 
-    ollama はエラーも警告も出さない。実測では 7,821 文字を ``num_ctx`` 4096 に
-    投げると ``prompt_eval_count`` が 2,050 で止まり、モデルは
+    既定の ollama はエラーも警告も出さず**黙って切り詰める**。実測では 7,821 文字を
+    ``num_ctx`` 4096 に投げると ``prompt_eval_count`` が 2,050 で止まり、モデルは
     「文中に記述はありません」と答えた。そのまま採点すると
     「長文脈で事実を保持できない」という結論が出るが、
     **実際には事実を渡していない。**
 
-    `qb lint-cases` の静的見積り（§15.2）でも落とすが、
-    **見積りはトークナイザの近似**なので、実測値でも見る。
+    主な検出は、``Ollama.generate`` が ``truncate: false`` を付け、サーバが
+    ``PromptTooLong`` で拒否すること。`qb lint-cases` の静的見積り（§15.2）は
+    トークナイザの近似なので、実測側でも止める。
     """
 
 
@@ -165,12 +166,22 @@ def run(
         try:
             response = client.generate(model, case.prompt, options)
             error = None
+        except PromptTooLong as exc:
+            # 失敗の行として残して先へ進むと、ケースの num_ctx 不足が失敗率に埋もれる
+            raise ContextOverflow(
+                f"{case.id} / {model}: プロンプトが num_ctx={options['num_ctx']} に収まらず、"
+                f"サーバが拒否した（{exc}）。ケースの num_ctx を上げること"
+            ) from exc
         except OllamaError as exc:
             response, error = {}, str(exc)
             progress.failed += 1
 
-        # **切り詰めは実測値でしか分からない。** 記録する前に見る —
-        # 記録してから気づいても、その run のデータはもう解釈できない（§15.2）
+        # 古いサーバ（``truncate`` を解さない）への最後の網。**この検査は切り詰めの大半を
+        # 捕まえない** — Ollama は切り詰めると ``num_ctx`` より十分小さい値を返す
+        # （0.40.19 実測: 約 8,060 字の日本語を ``num_ctx`` 4096 に投げて 2050。
+        # ``num_ctx`` 16384 なら収まって 6789 / 6785）。``>=`` が発火するのは
+        # ちょうど使い切ったときだけなので、主な防御は ``truncate: false`` の拒否（上）。
+        # 記録する前に見る — 記録してから気づいても、その run のデータはもう解釈できない（§15.2）
         used = response.get("prompt_eval_count")
         if error is None and used is not None and int(used) >= int(options["num_ctx"]):
             raise ContextOverflow(
