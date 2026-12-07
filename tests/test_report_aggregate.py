@@ -773,6 +773,30 @@ def test_unrecovered_errors_skip_models_with_no_success_at_all(tmp_path) -> None
     assert agg.unrecovered_errors == 1
 
 
+def test_unrecovered_errors_count_a_model_the_last_run_still_targets(tmp_path) -> None:
+    """直近の `qb run` が対象にしたモデルが全件失敗したら、数える。
+
+    数えないと、片方のモデルだけ全件失敗した run が、そのモデルを欠いたまま成功になる。
+    利用者がモデルを外して回し直せば `meta.json` の `models` から消えるので、数えなくなる。
+    """
+    cases = cases_for(["a"])
+    case = cases[0]
+    store = _write_hashed(tmp_path, [("m1", "a", 1.0, {"seed": 1, "attempt": 0})], cases)
+    store.append_generation(_error_row("dead", case, model="m3", seed=1))
+    assert aggregate(store, cases).unrecovered_errors == 0
+    store.write_meta({"models": {"m1": {}, "m3": {}}})
+    assert aggregate(store, cases).unrecovered_errors == 1
+    store.write_meta({"models": {"m1": {}}})
+    assert aggregate(store, cases).unrecovered_errors == 0
+
+
+def test_is_stale_leaves_rows_of_undefined_cases_alone() -> None:
+    """定義に無いケースは判定の対象外（比べる相手が無い）。呼び出し側が先に絞っていても契約は保つ。"""
+    from quirkbench.report.aggregate import is_stale
+
+    assert is_stale({"case_id": "gone", "prompt_hash": "OLD"}, {}) is False
+
+
 def test_unrecovered_errors_skip_stale_and_unknown_cases(tmp_path) -> None:
     cases = cases_for(["a", "b"])
     store = _write_hashed(tmp_path, [("m1", "a", 1.0, {})], cases)

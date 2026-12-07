@@ -194,15 +194,19 @@ def is_stale(gen: dict[str, Any], by_id: dict[str, Case]) -> bool:
     return False
 
 
-def _count_unrecovered(raw: list[dict[str, Any]], by_id: dict[str, Case]) -> int:
+def _count_unrecovered(
+    raw: list[dict[str, Any]], by_id: dict[str, Case], intended: set[str]
+) -> int:
     """error 行のうち、同じ完了キーの成功行が無いものを、キーの種類数で数える。
 
     キーが作れない行は 1 行 1 件。`by_id` に無いケースと stale な行は数えない
     （作り直しても現行の結果に影響しない）。
 
-    **成功した生成が 1 件も無いモデルの失敗も数えない。** そのモデルはレポートに出ない。
-    全件失敗したモデルを外して回し直しても失敗行は成功に置き換わらないので、
-    数えると `qb report` が永久に終了コード 1 になり、抜け道が無くなる。
+    **成功した生成が 1 件も無いモデルの失敗は、直近の `qb run` が対象にしたモデル
+    （``intended``・`meta.json` の `models`）のときだけ数える。**
+    数えないと、片方のモデルだけ全件失敗した run が、そのモデルを欠いたまま成功になる。
+    一律に数えると、全件失敗したモデルを外して回し直しても失敗行は成功に置き換わらないので、
+    `qb report` が永久に終了コード 1 になる。外したモデルは `meta.json` から消える。
     """
     present = {
         str(r.get("model"))
@@ -221,7 +225,8 @@ def _count_unrecovered(raw: list[dict[str, Any]], by_id: dict[str, Case]) -> int
             continue
         if is_stale(r, by_id):
             continue
-        if "model" in r and str(r["model"]) not in present:
+        model = r.get("model")
+        if model is not None and str(model) not in present | intended:
             continue
         parts = _keys.key_parts_from_row(r)
         if parts is None:
@@ -330,7 +335,9 @@ def aggregate(store: RunStore, cases: list[Case]) -> Aggregation:
         stale_only=stale_only,
         stale_only_models=stale_only_models,
         undefined=undefined,
-        unrecovered_errors=_count_unrecovered(raw, by_id),
+        unrecovered_errors=_count_unrecovered(
+            raw, by_id, intended=set(store.read_meta().get("models") or {})
+        ),
         total_generations=len(raw),
         generation_errors=errors,
         ollama_version=version,

@@ -970,14 +970,20 @@ M += [
     (
         "report/aggregate.py",
         "回復していない生成失敗を常に 0 にする",
-        "unrecovered_errors=_count_unrecovered(raw, by_id),",
-        "unrecovered_errors=0,",
+        "unrecovered_errors=_count_unrecovered(\n",
+        "unrecovered_errors=0 and _count_unrecovered(\n",
     ),
     (
         "report/aggregate.py",
         "成功が 1 件も無いモデルの失敗行まで数える（外したモデルで report が永久に失敗する）",
-        '        if "model" in r and str(r["model"]) not in present:',
+        "        if model is not None and str(model) not in present | intended:",
         "        if False:",
+    ),
+    (
+        "report/aggregate.py",
+        "直近の実行が対象にしたモデルの全件失敗を数えない（欠けた比較が成功になる）",
+        "not in present | intended:",
+        "not in present:",
     ),
     (
         "report/aggregate.py",
@@ -994,8 +1000,8 @@ M += [
     (
         "report/aggregate.py",
         "stale な失敗行も回復していないと数える",
-        '        if is_stale(r, by_id):\n            continue\n        if "model"',
-        '        if "model"',
+        "        if is_stale(r, by_id):\n            continue\n        model = r.get",
+        "        model = r.get",
     ),
     (
         "report/aggregate.py",
