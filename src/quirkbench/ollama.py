@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import time
 import urllib.error
@@ -87,7 +88,10 @@ class Ollama:
                         raise PromptTooLong(message) from exc
                     raise OllamaError(message) from exc
                 last = exc
-            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            except (OSError, http.client.HTTPException, json.JSONDecodeError) as exc:
+                # urlopen は応答の読み取り中の切断（RemoteDisconnected / ConnectionResetError /
+                # IncompleteRead）を URLError に包まない。URLError・TimeoutError は OSError の
+                # 子。HTTPError も OSError の子なので、上の節が先に来る順序を保つこと
                 last = exc
             if attempt < self.retries:
                 time.sleep(self.backoff * (attempt + 1))

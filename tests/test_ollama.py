@@ -1,5 +1,6 @@
 """HTTP 層。リトライすべき失敗としてはいけない失敗を分ける。"""
 
+import http.client
 import io
 import json
 import urllib.error
@@ -49,6 +50,37 @@ def test_gives_up_after_retries(monkeypatch):
     _patch_urlopen(monkeypatch, lambda n: (_ for _ in ()).throw(urllib.error.URLError("down")))
     with pytest.raises(OllamaError):
         Ollama(retries=1, backoff=0).version()
+
+
+#: urlopen は応答の読み取り中の切断を URLError に包まない（A9）
+_DISCONNECTS = [
+    pytest.param(lambda: http.client.RemoteDisconnected("closed"), id="RemoteDisconnected"),
+    pytest.param(lambda: ConnectionResetError("reset"), id="ConnectionResetError"),
+    pytest.param(lambda: http.client.IncompleteRead(b"par"), id="IncompleteRead"),
+]
+
+
+@pytest.mark.parametrize("make", _DISCONNECTS)
+def test_retries_connection_drop_then_succeeds(monkeypatch, make):
+    def behaviour(n):
+        if n == 1:
+            raise make()
+        return _Response({"version": "1.2.3"})
+
+    calls = _patch_urlopen(monkeypatch, behaviour)
+    assert Ollama(retries=2, backoff=0).version() == "1.2.3"
+    assert calls["n"] == 2
+
+
+@pytest.mark.parametrize("make", _DISCONNECTS)
+def test_connection_drop_every_time_is_ollama_error(monkeypatch, make):
+    def behaviour(n):
+        raise make()
+
+    calls = _patch_urlopen(monkeypatch, behaviour)
+    with pytest.raises(OllamaError):
+        Ollama(retries=2, backoff=0).version()
+    assert calls["n"] == 3
 
 
 def test_client_error_is_not_retried(monkeypatch):

@@ -36,6 +36,12 @@ BOUNDARY_ARGS = ["tests/test_sandbox.py"]
 M = [
     (
         "ollama.py",
+        "接続断（OSError / HTTPException）を再試行の対象にしない",
+        "            except (OSError, http.client.HTTPException, json.JSONDecodeError) as exc:",
+        "            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:",
+    ),
+    (
+        "ollama.py",
         "truncate: false を送らない（収まらないプロンプトを黙って切り詰めさせる）",
         '                "truncate": False,\n',
         "",
