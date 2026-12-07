@@ -573,3 +573,84 @@ def test_a_case_without_a_gate_holds_nothing(tmp_path) -> None:
     store = _with_gate(tmp_path, [("m", "c", 1.0, None), ("n", "c", 0.0, None)])
     agg = aggregate(store, cases_for(["c"]))
     assert agg.cases[0].gate_drop_by_model == {}
+
+
+# ------------------------------------------------- 現行ケース定義と合わない生成（stale）
+
+
+def _write_hashed(tmp_path, rows, cases):
+    """``rows`` は ``(model, case_id, score, extra)``。extra で生成行のハッシュを上書きする。"""
+    by_id = {c.id: c for c in cases}
+    store = RunStore(tmp_path, "r")
+    store.dir.mkdir(parents=True, exist_ok=True)
+    for index, (model, case_id, score, extra) in enumerate(rows):
+        case = by_id[case_id]
+        gen = {
+            "gen_id": f"g{index}",
+            "model": model,
+            "model_digest": f"digest-{model}",
+            "ollama_version": "0.32.13",
+            "case_id": case_id,
+            "seed": index,
+            "eval_count": 10,
+            "eval_duration_ns": 100_000_000,
+            "response": "x",
+            "prompt_hash": case.prompt_hash,
+            "options_hash": case.options_hash,
+        }
+        gen.update(extra)
+        store.append_generation(gen)
+        store.append_score(
+            {
+                "gen_id": f"g{index}",
+                "ts": f"2026-08-25T00:00:{index:02d}+00:00",
+                "scorer_version": 2,
+                "check_hash": case.check_hash,
+                "score": score,
+                "sub_metrics": {},
+                "failure_tags": [],
+                "failure_applicable": [],
+            }
+        )
+    return store
+
+
+@pytest.mark.parametrize("field", ["prompt_hash", "options_hash"])
+def test_generation_with_stale_hash_is_excluded_and_counted(tmp_path, field) -> None:
+    cases = cases_for(["a"])
+    store = _write_hashed(tmp_path, [("m1", "a", 1.0, {}), ("m1", "a", 0.0, {field: "OLD"})], cases)
+    agg = aggregate(store, cases)
+    assert agg.stale == 1
+    assert agg.unscored == 0
+    assert agg.cases[0].by_model["m1"] == 1.0
+    assert agg.cases[0].n_by_model["m1"] == 1
+
+
+def test_generation_without_hash_fields_is_kept(tmp_path) -> None:
+    """手作りデータ（CI・既存テスト）はハッシュを持たない。本物の runner は必ず書く。"""
+    cases = cases_for(["a"])
+    store = build(tmp_path, [("m1", "a", 1, 1.0), ("m1", "a", 2, 0.0)])
+    agg = aggregate(store, cases)
+    assert agg.stale == 0
+    assert agg.cases[0].n_by_model["m1"] == 2
+
+
+def test_perf_ignores_stale_generations(tmp_path) -> None:
+    cases = cases_for(["a"])
+    store = _write_hashed(
+        tmp_path,
+        [("m1", "a", 1.0, {}), ("m1", "a", 0.0, {"prompt_hash": "OLD", "eval_count": 1000})],
+        cases,
+    )
+    agg = aggregate(store, cases)
+    assert agg.perf[0].tokens_per_second == pytest.approx(10 / 0.1)
+
+
+def test_rows_of_cases_outside_the_subset_are_not_stale(tmp_path) -> None:
+    """stability はケースの部分集合で呼ぶ。`by_id` に無いケースは stale に数えない。"""
+    cases = cases_for(["a", "b"])
+    store = _write_hashed(
+        tmp_path, [("m1", "a", 1.0, {}), ("m1", "b", 1.0, {"prompt_hash": "X"})], cases
+    )
+    agg = aggregate(store, cases[:1])
+    assert agg.stale == 0

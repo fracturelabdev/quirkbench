@@ -93,6 +93,23 @@ def test_trusted_z_has_no_mark(tmp_path) -> None:
     assert f"σ{UNTRUSTED_MARK}" not in text
 
 
+def test_stale_generations_are_stated_at_the_top(tmp_path) -> None:
+    store = build(tmp_path, [("a", "c", 0, 0.0), ("b", "c", 0, 1.0)])
+    store.append_generation(
+        {
+            "gen_id": "gx",
+            "model": "a",
+            "model_digest": "d",
+            "ollama_version": "0.32.13",
+            "case_id": "c",
+            "prompt_hash": "OLD",
+            "response": "x",
+        }
+    )
+    text = render_profile(aggregate(store, [case_of("c")]))
+    assert "現行のケース定義と合わない生成（プロンプトか options が変わった）: **1** 件" in text
+
+
 def test_unmeasurable_dimension_says_so(tmp_path) -> None:
     """**「差が無い」ではなく「測れていない」**と書く（§14.4）。"""
     store = build(tmp_path, [("a", "c", 0, 1.0), ("b", "c", 0, 1.0)])

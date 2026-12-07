@@ -110,6 +110,9 @@ class Aggregation:
     within_model_deviation: dict[str, dict[str, float]] = field(default_factory=dict)
     #: 採る採点行が 1 つも無かった生成。**黙って落とさない**（§14.2）
     unscored: int = 0
+    #: 現行のケース定義と合わない生成（`prompt_hash` / `options_hash` が違う）。
+    #: 集計から除いた件数で、`unscored` には数えない
+    stale: int = 0
     total_generations: int = 0
     generation_errors: int = 0
     ollama_version: str = ""
@@ -142,6 +145,23 @@ def _pick_scores(
         ):
             best[key] = row
     return best, len(generations) - len(best)
+
+
+def _is_stale(gen: dict[str, Any], by_id: dict[str, Case]) -> bool:
+    """生成が現行のケース定義で作られたものでないか。
+
+    **ハッシュを持たない行は stale にしない。** 本物の runner は `prompt_hash` /
+    `options_hash` を必ず書くが、CI の手作りデータと既存テストの行は持たない。
+    持たない行まで除くと、それらが全部集計から消える。
+    `by_id` に無いケース（stability の部分集合）も対象外で、従来どおりの扱いにする。
+    """
+    case = by_id.get(str(gen.get("case_id")))
+    if case is None:
+        return False
+    for key, current in (("prompt_hash", case.prompt_hash), ("options_hash", case.options_hash)):
+        if key in gen and gen[key] != current:
+            return True
+    return False
 
 
 def _check_consistency(generations: dict[str, dict[str, Any]]) -> str:
@@ -207,8 +227,11 @@ def aggregate(store: RunStore, cases: list[Case]) -> Aggregation:
     """1 つの run を集計する。**複数 run を結合しない**（§14.1）。"""
     by_id = {case.id: case for case in cases}
     raw, _ = store.generations()
-    generations = {str(r["gen_id"]): r for r in raw if not r.get("error")}
-    errors = len(raw) - len(generations)
+    ok = {str(r["gen_id"]): r for r in raw if not r.get("error")}
+    errors = len(raw) - len(ok)
+    # 性能表など生成行を直接読む集計も、この絞り込みの後の行を使う
+    generations = {k: g for k, g in ok.items() if not _is_stale(g, by_id)}
+    stale = len(ok) - len(generations)
     version = _check_consistency(generations)
 
     score_rows, _ = store.scores()
@@ -219,6 +242,7 @@ def aggregate(store: RunStore, cases: list[Case]) -> Aggregation:
         run_id=store.run_id,
         models=models,
         unscored=unscored,
+        stale=stale,
         total_generations=len(raw),
         generation_errors=errors,
         ollama_version=version,

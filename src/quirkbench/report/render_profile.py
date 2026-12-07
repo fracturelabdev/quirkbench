@@ -61,6 +61,8 @@ def render(agg: Aggregation) -> str:
         f"- モデル **{len(agg.models)}** 本 / 生成 **{agg.total_generations}** 件"
         f"（失敗 {agg.generation_errors}）/ ollama `{agg.ollama_version}`",
         f"- 採点行が見つからなかった生成: **{agg.unscored}** 件",
+        "- 現行のケース定義と合わない生成（プロンプトか options が変わった）: "
+        f"**{agg.stale}** 件。集計から除いた",
         "",
     ]
     out += _profile_table(agg, names)
