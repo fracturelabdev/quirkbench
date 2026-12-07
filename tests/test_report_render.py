@@ -288,6 +288,12 @@ def test_pick_seed_ignores_seeds_only_stale_rows_have(tmp_path) -> None:
     assert pick_seed(store, [case_of("c")]) == 7
 
 
+def test_pick_seed_ignores_rows_of_undefined_cases(tmp_path) -> None:
+    """表示側は定義に無いケースの行を出さない。seed だけそこから選ぶと、比較ビューが空になる。"""
+    store = build(tmp_path, [("a", "c", 7, 1.0), ("a", "gone", 1, 1.0)])
+    assert pick_seed(store, [case_of("c")]) == 7
+
+
 def test_compare_uses_the_lowest_seed(tmp_path) -> None:
     """**選択が結論を作らないようにする**（§14.10）。"""
     store = build(

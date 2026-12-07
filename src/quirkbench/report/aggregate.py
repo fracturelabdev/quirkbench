@@ -126,6 +126,13 @@ class Aggregation:
     #: stale の件数だけなら作り直し後も古い行が残って永久に出るが、こちらは
     #: **集計に出ていないケース**で、`qb run` で作り直すまで消えない
     stale_only: list[str] = field(default_factory=list)
+    #: 現行の定義で作った生成が 1 件も無く、stale の生成だけがあるモデル（名前順）。
+    #: 一部のモデルだけ作り直すと、残りは**列ごと消え**、`uneven` にも出ない
+    stale_only_models: list[str] = field(default_factory=list)
+    #: ケース定義に無い生成（ケースを消した・改名した・stability が抜いた）。
+    #: **`unscored` に数えない。** 追記専用の jsonl から消せないので、数えると
+    #: `qb report` が永久に失敗する。集計にも整合検査にも入れず、件数だけ出す
+    undefined: int = 0
     #: 再開しても成功していない生成失敗の数（完了キーの種類数）。`generation_errors` は
     #: error 行の総数で、再開で成功した過去の失敗行も含むので、終了コードには使えない。
     #: 全モデルが同じ数だけ失敗すると `uneven` にも出ないので、別に数える
@@ -187,9 +194,7 @@ def is_stale(gen: dict[str, Any], by_id: dict[str, Case]) -> bool:
     return False
 
 
-def _count_unrecovered(
-    raw: list[dict[str, Any]], by_id: dict[str, Case], stale_by_id: dict[str, Case]
-) -> int:
+def _count_unrecovered(raw: list[dict[str, Any]], by_id: dict[str, Case]) -> int:
     """error 行のうち、同じ完了キーの成功行が無いものを、キーの種類数で数える。
 
     キーが作れない行は 1 行 1 件。`by_id` に無いケースと stale な行は数えない
@@ -200,7 +205,9 @@ def _count_unrecovered(
     数えると `qb report` が永久に終了コード 1 になり、抜け道が無くなる。
     """
     present = {
-        str(r.get("model")) for r in raw if not r.get("error") and not is_stale(r, stale_by_id)
+        str(r.get("model"))
+        for r in raw
+        if not r.get("error") and str(r.get("case_id")) in by_id and not is_stale(r, by_id)
     }
     succeeded = {
         _keys.completion_key(parts)
@@ -212,7 +219,7 @@ def _count_unrecovered(
     for r in raw:
         if not r.get("error") or str(r.get("case_id")) not in by_id:
             continue
-        if is_stale(r, stale_by_id):
+        if is_stale(r, by_id):
             continue
         if "model" in r and str(r["model"]) not in present:
             continue
@@ -285,27 +292,30 @@ def _perf(generations: dict[str, dict[str, Any]], models: list[str]) -> list[Per
     return out
 
 
-def aggregate(
-    store: RunStore, cases: list[Case], *, all_cases: list[Case] | None = None
-) -> Aggregation:
+def aggregate(store: RunStore, cases: list[Case]) -> Aggregation:
     """1 つの run を集計する。**複数 run を結合しない**（§14.1）。
 
-    ``all_cases`` は stale の判定に使う全ケースの定義。stability は部分集合で呼ぶが、
-    抜いたケースの stale 行が残ると `_check_consistency` にかかり、全件の集計は
-    通るのに部分集合だけ `InconsistentRun` になる。集計対象の絞り込み（``by_id``）とは分ける。
+    集計に入るのは「``cases`` に定義があり、現行の定義で作られた、成功した生成」だけ。
+    定義に無いケースの行（``undefined``）と stale な行は、整合検査（`_check_consistency`）
+    にも入れない。入れると、消したケースや stability が抜いたケースの古い行
+    （別の ollama_version）だけで、集計ごと `InconsistentRun` になる。
     """
     by_id = {case.id: case for case in cases}
-    stale_by_id = {case.id: case for case in (all_cases or cases)}
     raw, _ = store.generations()
     ok = {str(r["gen_id"]): r for r in raw if not r.get("error")}
     errors = len(raw) - len(ok)
+    defined = {k: g for k, g in ok.items() if str(g.get("case_id")) in by_id}
+    undefined = len(ok) - len(defined)
     # 性能表など生成行を直接読む集計も、この絞り込みの後の行を使う
-    generations = {k: g for k, g in ok.items() if not is_stale(g, stale_by_id)}
-    stale = len(ok) - len(generations)
-    # 現行の生成が 1 件も無いのに stale 行だけあるケース。cases_table から黙って消える
-    stale_ids = {str(g.get("case_id")) for k, g in ok.items() if k not in generations}
+    generations = {k: g for k, g in defined.items() if not is_stale(g, by_id)}
+    stale_rows = [g for k, g in defined.items() if k not in generations]
+    stale = len(stale_rows)
+    # 現行の生成が 1 件も無いのに stale 行だけあるケースとモデル。
+    # ケースは cases_table から、モデルは列ごと、黙って消える
     current_ids = {str(g.get("case_id")) for g in generations.values()}
-    stale_only = sorted((stale_ids - current_ids) & by_id.keys())
+    stale_only = sorted({str(g.get("case_id")) for g in stale_rows} - current_ids)
+    current_models = {str(g.get("model")) for g in generations.values()}
+    stale_only_models = sorted({str(g.get("model")) for g in stale_rows} - current_models)
     version = _check_consistency(generations)
 
     score_rows, _ = store.scores()
@@ -318,7 +328,9 @@ def aggregate(
         unscored=unscored,
         stale=stale,
         stale_only=stale_only,
-        unrecovered_errors=_count_unrecovered(raw, by_id, stale_by_id),
+        stale_only_models=stale_only_models,
+        undefined=undefined,
+        unrecovered_errors=_count_unrecovered(raw, by_id),
         total_generations=len(raw),
         generation_errors=errors,
         ollama_version=version,

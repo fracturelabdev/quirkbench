@@ -308,13 +308,32 @@ def _cmd_report(args: argparse.Namespace) -> int:
             "qb run で作り直すこと",
             file=sys.stderr,
         )
+    for model in agg.stale_only_models:
+        print(
+            f"  警告: 現行のケース定義で作った生成が 1 件も無いモデル {model}。"
+            "qb run で作り直すこと",
+            file=sys.stderr,
+        )
+    if agg.undefined:
+        # 終了コードには入れない。消したケースの行は追記専用の jsonl から消せない
+        print(
+            f"  警告: ケース定義に無い生成が {agg.undefined} 件。集計から除いた",
+            file=sys.stderr,
+        )
     for item in agg.uneven:
         counts = ", ".join(f"{m}={n}" for m, n in sorted(item.n_by_model.items()))
         print(
             f"  警告: モデル間で件数が揃っていないケース {item.case_id}: {counts}", file=sys.stderr
         )
     # report.md と compare.md は書いたうえで、部分的な結果は成功として返さない
-    return 1 if (agg.unscored or agg.stale_only or agg.uneven or agg.unrecovered_errors) else 0
+    incomplete = (
+        agg.unscored
+        or agg.stale_only
+        or agg.stale_only_models
+        or agg.uneven
+        or agg.unrecovered_errors
+    )
+    return 1 if incomplete else 0
 
 
 def _cmd_stability(args: argparse.Namespace) -> int:

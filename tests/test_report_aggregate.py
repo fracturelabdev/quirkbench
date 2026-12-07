@@ -679,26 +679,46 @@ def test_stale_only_is_counted_within_the_given_cases(tmp_path) -> None:
     store = _write_hashed(
         tmp_path, [("m1", "a", 1.0, {}), ("m1", "b", 1.0, {"prompt_hash": "OLD"})], cases
     )
-    assert aggregate(store, cases[:1], all_cases=cases).stale_only == []
+    assert aggregate(store, cases[:1]).stale_only == []
 
 
-def test_stale_judgement_uses_all_cases_for_a_subset(tmp_path) -> None:
-    """抜いたケースの stale 行（別の ollama_version）が、部分集合の整合検査にかからない。"""
+def test_rows_of_undefined_cases_are_set_aside_not_unscored(tmp_path) -> None:
+    """定義に無いケースの行は、未採点にも整合検査にも入れず、別に数える。
+
+    ケースを消したり改名したりした run では、その行は追記専用の jsonl から消えない。
+    未採点に数えると `qb report` が永久に失敗し、整合検査に入れると、消したケースの
+    古い行（別の ollama_version）だけで集計ごと止まる。stability の部分集合も同じ形になる。
+    """
     cases = cases_for(["a", "b"])
     store = _write_hashed(
         tmp_path,
         [
             ("m1", "a", 1.0, {}),
             ("m1", "b", 1.0, {}),
-            ("m1", "b", 0.0, {"options_hash": "OLD", "ollama_version": "0.30.0"}),
+            ("m2", "b", 0.0, {"options_hash": "OLD", "ollama_version": "0.30.0"}),
         ],
         cases,
     )
-    assert aggregate(store, cases).stale == 1
-    subset = cases[:1]
-    with pytest.raises(InconsistentRun):
-        aggregate(store, subset)
-    assert aggregate(store, subset, all_cases=cases).models == ["m1"]
+    full = aggregate(store, cases)
+    assert (full.stale, full.undefined) == (1, 0)
+    subset = aggregate(store, cases[:1])
+    assert subset.models == ["m1"]
+    assert (subset.undefined, subset.unscored, subset.stale) == (2, 0, 0)
+
+
+def test_models_with_only_stale_rows_are_named(tmp_path) -> None:
+    """一部のモデルだけ作り直すと、残りのモデルは列ごと消える。件数の不揃いにも出ない。"""
+    cases = cases_for(["a"])
+    store = _write_hashed(
+        tmp_path,
+        [("m1", "a", 1.0, {}), ("m2", "a", 0.0, {"prompt_hash": "OLD"})],
+        cases,
+    )
+    agg = aggregate(store, cases)
+    assert agg.models == ["m1"]
+    assert agg.uneven == []
+    assert agg.stale_only == []
+    assert agg.stale_only_models == ["m2"]
 
 
 # ------------------------------------------------- 回復していない生成失敗
@@ -758,7 +778,7 @@ def test_unrecovered_errors_skip_stale_and_unknown_cases(tmp_path) -> None:
     store = _write_hashed(tmp_path, [("m1", "a", 1.0, {})], cases)
     store.append_generation(_error_row("e1", cases[0], prompt_hash="OLD"))
     store.append_generation(_error_row("e2", cases[1]))
-    assert aggregate(store, cases[:1], all_cases=cases).unrecovered_errors == 0
+    assert aggregate(store, cases[:1]).unrecovered_errors == 0
     assert aggregate(store, cases).unrecovered_errors == 1
 
 

@@ -97,6 +97,10 @@ def pick_seed(store: RunStore, cases: list[Case]) -> int | None:
     seeds = [
         int(s)
         for r in rows
-        if not r.get("error") and not is_stale(r, by_id) and (s := r.get("seed")) is not None
+        if not r.get("error")
+        # 表示側（`render`）と同じ条件。定義に無いケースの seed を選ぶと比較ビューが空になる
+        and str(r.get("case_id")) in by_id
+        and not is_stale(r, by_id)
+        and (s := r.get("seed")) is not None
     ]
     return min(seeds) if seeds else None

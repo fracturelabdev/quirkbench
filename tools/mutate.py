@@ -754,8 +754,8 @@ M += [
     (
         "report/aggregate.py",
         "stale を集計から除かない",
-        "    generations = {k: g for k, g in ok.items() if not is_stale(g, stale_by_id)}",
-        "    generations = ok",
+        "    generations = {k: g for k, g in defined.items() if not is_stale(g, by_id)}",
+        "    generations = defined",
     ),
     (
         "report/aggregate.py",
@@ -796,32 +796,32 @@ M += [
     (
         "cli.py",
         "qb report が部分的な結果でも常に 0 で終わる",
-        "    return 1 if (agg.unscored or agg.stale_only or agg.uneven or agg.unrecovered_errors) else 0",
-        "    return 0",
+        "        or agg.unrecovered_errors\n    )\n    return 1 if incomplete else 0",
+        "        or agg.unrecovered_errors\n    )\n    return 0",
     ),
     (
         "cli.py",
         "qb report が stale_only を終了コードに入れない",
-        "    return 1 if (agg.unscored or agg.stale_only or agg.uneven or agg.unrecovered_errors) else 0",
-        "    return 1 if (agg.unscored or agg.uneven or agg.unrecovered_errors) else 0",
+        "        or agg.stale_only\n",
+        "",
     ),
     (
         "cli.py",
         "qb report が stale の件数だけで失敗する（作り直し後も永久に 1）",
-        "    return 1 if (agg.unscored or agg.stale_only or agg.uneven or agg.unrecovered_errors) else 0",
-        "    return 1 if (agg.unscored or agg.stale or agg.uneven or agg.unrecovered_errors) else 0",
+        "        or agg.stale_only\n",
+        "        or agg.stale\n",
     ),
     (
         "cli.py",
         "qb report が件数の不揃いだけでは失敗しない",
-        "    return 1 if (agg.unscored or agg.stale_only or agg.uneven or agg.unrecovered_errors) else 0",
-        "    return 1 if (agg.unscored or agg.stale_only or agg.unrecovered_errors) else 0",
+        "        or agg.uneven\n",
+        "",
     ),
     (
         "cli.py",
         "qb report が採点行の無い生成だけでは失敗しない",
-        "    return 1 if (agg.unscored or agg.stale_only or agg.uneven or agg.unrecovered_errors) else 0",
-        "    return 1 if (agg.stale_only or agg.uneven or agg.unrecovered_errors) else 0",
+        "        agg.unscored\n        or agg.stale_only\n",
+        "        agg.stale_only\n",
     ),
     (
         "cli.py",
@@ -844,26 +844,44 @@ M += [
     (
         "report/aggregate.py",
         "stale_only を常に空にする",
-        "    stale_only = sorted((stale_ids - current_ids) & by_id.keys())",
-        "    stale_only = []",
+        '    stale_only = sorted({str(g.get("case_id")) for g in stale_rows} - current_ids)',
+        "    stale_only: list[str] = []",
     ),
     (
         "report/aggregate.py",
         "stale_only に現行の生成があるケースまで入れる",
-        "    stale_only = sorted((stale_ids - current_ids) & by_id.keys())",
-        "    stale_only = sorted(stale_ids & by_id.keys())",
+        '    stale_only = sorted({str(g.get("case_id")) for g in stale_rows} - current_ids)',
+        '    stale_only = sorted({str(g.get("case_id")) for g in stale_rows})',
     ),
     (
         "report/aggregate.py",
-        "stale_only を cases の範囲に絞らない",
-        "    stale_only = sorted((stale_ids - current_ids) & by_id.keys())",
-        "    stale_only = sorted(stale_ids - current_ids)",
+        "定義に無いケースの行を集計に残す（未採点と整合検査に混ざる）",
+        '    defined = {k: g for k, g in ok.items() if str(g.get("case_id")) in by_id}',
+        "    defined = ok",
     ),
     (
         "report/aggregate.py",
-        "stale の判定に all_cases を使わず集計対象の定義だけを使う",
-        "    stale_by_id = {case.id: case for case in (all_cases or cases)}",
-        "    stale_by_id = by_id",
+        "stale_only_models を常に空にする（作り直していないモデルが列ごと黙って消える）",
+        '    stale_only_models = sorted({str(g.get("model")) for g in stale_rows} - current_models)',
+        "    stale_only_models: list[str] = []",
+    ),
+    (
+        "cli.py",
+        "qb report が stale_only_models を終了コードに入れない",
+        "        or agg.stale_only_models\n",
+        "",
+    ),
+    (
+        "cli.py",
+        "qb report が現行の生成の無いモデルを標準エラーに出さない",
+        "    for model in agg.stale_only_models:\n",
+        "    for model in []:\n",
+    ),
+    (
+        "cli.py",
+        "qb report が定義に無い生成の件数を標準エラーに出さない",
+        "    if agg.undefined:\n",
+        "    if False:\n",
     ),
     (
         "report/render_profile.py",
@@ -880,8 +898,8 @@ M += [
     (
         "report/render_compare.py",
         "pick_seed が stale 行の seed も選ぶ",
-        '        if not r.get("error") and not is_stale(r, by_id) and (s := r.get("seed")) is not None',
-        '        if not r.get("error") and (s := r.get("seed")) is not None',
+        "        and not is_stale(r, by_id)\n        and (s :=",
+        "        and (s :=",
     ),
     (
         "report/gateaudit.py",
@@ -890,10 +908,10 @@ M += [
         '        if case is None or row.get("error"):',
     ),
     (
-        "report/stability.py",
-        "stability が部分集合の集計に all_cases を渡さない",
-        "aggregate(store, subset, all_cases=cases)",
-        "aggregate(store, subset)",
+        "report/render_compare.py",
+        "pick_seed が定義に無いケースの seed も選ぶ（比較ビューが空になる）",
+        '        and str(r.get("case_id")) in by_id\n        and not is_stale(r, by_id)\n',
+        "        and not is_stale(r, by_id)\n",
     ),
     (
         "cli.py",
@@ -904,8 +922,8 @@ M += [
     (
         "cli.py",
         "qb report が回復していない生成失敗だけでは失敗しない",
-        "    return 1 if (agg.unscored or agg.stale_only or agg.uneven or agg.unrecovered_errors) else 0",
-        "    return 1 if (agg.unscored or agg.stale_only or agg.uneven) else 0",
+        "        or agg.unrecovered_errors\n",
+        "",
     ),
     (
         "cli.py",
@@ -952,7 +970,7 @@ M += [
     (
         "report/aggregate.py",
         "回復していない生成失敗を常に 0 にする",
-        "unrecovered_errors=_count_unrecovered(raw, by_id, stale_by_id),",
+        "unrecovered_errors=_count_unrecovered(raw, by_id),",
         "unrecovered_errors=0,",
     ),
     (
@@ -976,8 +994,8 @@ M += [
     (
         "report/aggregate.py",
         "stale な失敗行も回復していないと数える",
-        "        if is_stale(r, stale_by_id):\n            continue\n        parts",
-        "        parts",
+        '        if is_stale(r, by_id):\n            continue\n        if "model"',
+        '        if "model"',
     ),
     (
         "report/aggregate.py",

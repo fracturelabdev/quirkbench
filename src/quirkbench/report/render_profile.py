@@ -70,6 +70,12 @@ def render(agg: Aggregation) -> str:
         out.append(
             f"  - うち、現行の定義で作った生成が 1 件も無いケース: {listed}（集計に出ていない）"
         )
+    if agg.stale_only_models:
+        listed = ", ".join(f"`{m}`" for m in agg.stale_only_models)
+        out.append(
+            f"  - うち、現行の定義で作った生成が 1 件も無いモデル: {listed}（集計に出ていない）"
+        )
+    out.append(f"- ケース定義に無い生成: **{agg.undefined}** 件。集計から除いた")
     out.append("")
     out += _profile_table(agg, names)
     out += _cases_table(agg, names)

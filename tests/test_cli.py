@@ -570,6 +570,49 @@ def test_report_exits_1_when_a_case_has_only_stale_rows(tmp_path, capsys):
     assert "`c2`" in (out / "r1" / "report.md").read_text(encoding="utf-8")
 
 
+def test_report_exits_1_when_a_model_has_only_stale_rows(tmp_path, capsys):
+    cases, runs, out = tmp_path / "cases", tmp_path / "runs", tmp_path / "reports"
+    _write_two_cases(cases)
+    _write_profile_run(runs)
+    # m-b の生成を全部旧プロンプトのものにする（m-a だけ作り直した形）
+    path = runs / "r1" / "generations.jsonl"
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    for row in rows:
+        if row["model"] == "m-b":
+            row["prompt_hash"] = "OLD"
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    cli.main(_score_argv(cases, runs))
+    capsys.readouterr()
+
+    assert cli.main(_report_argv(cases, runs, out)) == 1
+    assert "現行のケース定義で作った生成が 1 件も無いモデル m-b" in capsys.readouterr().err
+    assert "`m-b`" in (out / "r1" / "report.md").read_text(encoding="utf-8")
+
+
+def test_report_exits_0_when_rows_of_a_removed_case_remain(tmp_path, capsys):
+    """ケースを消した run を永久に失敗にしない。件数の警告だけ出す。"""
+    cases, runs, out = tmp_path / "cases", tmp_path / "runs", tmp_path / "reports"
+    _write_two_cases(cases)
+    _write_profile_run(runs)
+    cli.main(_score_argv(cases, runs))
+    _append_generation(
+        runs,
+        {
+            "gen_id": "gone",
+            "model": "m-a",
+            "model_digest": "digest-m-a",
+            "ollama_version": "0.30.0",
+            "case_id": "removed-case",
+            "seed": 1000,
+            "response": "x",
+        },
+    )
+    capsys.readouterr()
+
+    assert cli.main(_report_argv(cases, runs, out)) == 0
+    assert "ケース定義に無い生成が 1 件" in capsys.readouterr().err
+
+
 def _append_key_rows(cases: Path, runs: Path, *, with_success: bool) -> None:
     """c1 の seed 1001 を 2 モデルとも失敗させる。``with_success`` なら再開で成功した形にする。"""
     from quirkbench.cases import load_cases
