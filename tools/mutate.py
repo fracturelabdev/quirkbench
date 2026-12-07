@@ -707,6 +707,106 @@ M += [
     ),
 ]
 
+# --- Issue #9: 部分的な結果を成功にしない（基盤失敗・stale・件数の不揃い・終了コード）
+M += [
+    (
+        "scorers/code_gen.py",
+        "基盤失敗を送出せず 0 点の採点結果にする",
+        '    if verdict == "infra":\n',
+        "    if False:\n",
+    ),
+    (
+        "scoring.py",
+        "基盤失敗を数えない（母数外の件数が誰にも見えない）",
+        "            summary.infra += 1\n",
+        "            summary.infra += 0\n",
+    ),
+    (
+        "report/aggregate.py",
+        "ハッシュの食い違う生成を stale と見なさない",
+        "        if key in gen and gen[key] != current:",
+        "        if False:",
+    ),
+    (
+        "report/aggregate.py",
+        "stale を集計から除かない",
+        "    generations = {k: g for k, g in ok.items() if not _is_stale(g, by_id)}",
+        "    generations = ok",
+    ),
+    (
+        "report/aggregate.py",
+        "定義に無いケース（stability の部分集合）の行まで stale 扱いにする",
+        "    if case is None:\n        return False\n    for key, current",
+        "    if case is None:\n        return True\n    for key, current",
+    ),
+    (
+        "report/aggregate.py",
+        "件数が揃っていないケースを常に空にする",
+        "        if len(set(counts.values())) > 1:",
+        "        if False:",
+    ),
+    (
+        "report/render_profile.py",
+        "件数が揃っていないケースの表を出さない",
+        "    out += _uneven_table(agg, names)\n",
+        "",
+    ),
+    (
+        "cli.py",
+        "qb score が基盤失敗・未実装 kind でも 0 で終わる",
+        "    incomplete = bool(summary.infra or summary.unsupported)",
+        "    incomplete = False",
+    ),
+    (
+        "cli.py",
+        "qb score が定義の無い生成を見ても 0 で終わる",
+        "    if summary.missing_cases and not narrowed:",
+        "    if False:",
+    ),
+    (
+        "cli.py",
+        "qb score が絞り込み時も missing_cases で失敗する",
+        "    narrowed = bool(args.dims or args.ids)",
+        "    narrowed = False",
+    ),
+    (
+        "cli.py",
+        "qb report が部分的な結果でも常に 0 で終わる",
+        "    return 1 if (agg.unscored or agg.stale or agg.uneven) else 0",
+        "    return 0",
+    ),
+    (
+        "cli.py",
+        "qb report が stale だけでは失敗しない",
+        "    return 1 if (agg.unscored or agg.stale or agg.uneven) else 0",
+        "    return 1 if (agg.unscored or agg.uneven) else 0",
+    ),
+    (
+        "cli.py",
+        "qb report が件数の不揃いだけでは失敗しない",
+        "    return 1 if (agg.unscored or agg.stale or agg.uneven) else 0",
+        "    return 1 if (agg.unscored or agg.stale) else 0",
+    ),
+    (
+        "cli.py",
+        "qb report が採点行の無い生成だけでは失敗しない",
+        "    return 1 if (agg.unscored or agg.stale or agg.uneven) else 0",
+        "    return 1 if (agg.stale or agg.uneven) else 0",
+    ),
+    (
+        "cli.py",
+        "qb report が stale を標準エラーに出さない",
+        "    if agg.stale:\n",
+        "    if False:\n",
+    ),
+    (
+        "cli.py",
+        "qb report が件数の不揃いを標準エラーに出さない",
+        "    for item in agg.uneven:\n",
+        "    for item in []:\n",
+    ),
+]
+
 BOUNDARY = [
     (
         "gate.py",
