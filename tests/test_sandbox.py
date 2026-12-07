@@ -274,7 +274,7 @@ def test_setsid_child_holding_pipes_does_not_stall_the_parent(
     assert not worker.is_alive(), "親が子のパイプ保持で止まった"
     assert time.monotonic() - started < 10
     outcome = box[0]
-    assert outcome.verdict == "infra"  # type: ignore[attr-defined]
+    assert outcome.verdict == "exec_timeout"  # type: ignore[attr-defined]
     assert "パイプ" in outcome.detail  # type: ignore[attr-defined]
 
 
@@ -313,10 +313,11 @@ class _StuckPopen:
         return self.returncode
 
 
-def test_stuck_pipes_return_infra_with_bounded_wait(monkeypatch: pytest.MonkeyPatch) -> None:
-    """2 回目の ``communicate`` に上限があり、超えたら殺してパイプを閉じ ``infra`` を返す。
+def test_stuck_pipes_return_exec_timeout_with_bounded_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """2 回目の ``communicate`` に上限があり、超えたら殺してパイプを閉じ ``exec_timeout`` を返す。
 
-    ``exec_timeout`` ではない — 確定した判定はキャッシュに残る。``infra`` は残らない。
+    ``infra`` ではない — 実時間の上限を超えたのは解答の振る舞いで、``infra`` にすると
+    採点されないまま毎回やり直しになる。
     """
     from quirkbench.sandbox import executor as executor_module
 
@@ -328,7 +329,7 @@ def test_stuck_pipes_return_infra_with_bounded_wait(monkeypatch: pytest.MonkeyPa
     outcome = _run(SandboxExecutor(use_sandbox=False), "def double(x):\n    return x\n", timeout=3)
 
     proc = _StuckPopen.instances[0]
-    assert outcome.verdict == "infra"
+    assert outcome.verdict == "exec_timeout"
     assert "パイプ" in outcome.detail
     assert proc.timeouts == [3, executor_module._POST_KILL_DRAIN_SECONDS]
     assert proc.killed

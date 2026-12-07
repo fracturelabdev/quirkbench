@@ -864,9 +864,9 @@ BOUNDARY = [
     ),
     (
         "sandbox/executor.py",
-        "パイプが閉じない子を infra でなく exec_timeout で確定する",
-        '                    verdict="infra",\n                    detail=(\n                        "タイムアウト',
+        "パイプが閉じない子を exec_timeout でなく infra にする（採点されず毎回やり直しになる）",
         '                    verdict="exec_timeout",\n                    detail=(\n                        "タイムアウト',
+        '                    verdict="infra",\n                    detail=(\n                        "タイムアウト',
     ),
     (
         "sandbox/executor.py",

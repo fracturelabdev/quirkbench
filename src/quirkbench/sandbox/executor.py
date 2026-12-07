@@ -268,8 +268,9 @@ class SandboxExecutor:
             except subprocess.TimeoutExpired:
                 # 生成コードが fork して ``os.setsid()`` でグループを抜け、継承した
                 # stdout/stderr を握ったまま眠っている。EOF を待つと親が止まり続ける。
-                # **``exec_timeout`` にしない** — 判定を確定するとキャッシュに残る。
-                # ``infra`` は母数外でキャッシュされず、次回また試される
+                # **``infra`` にしない** — ここに来るのは実時間の上限を超えた後だけで、
+                # 解答の決定的な振る舞いである。``infra`` は採点されず次回また試されるので、
+                # 同じ解答が毎回ここで待たされ、`qb score` が永久に終わらない扱いになる
                 try:
                     proc.kill()
                 except ProcessLookupError:
@@ -278,7 +279,7 @@ class SandboxExecutor:
                     if pipe is not None:
                         pipe.close()
                 return ExecOutcome(
-                    verdict="infra",
+                    verdict="exec_timeout",
                     detail=(
                         "タイムアウト後もパイプが閉じなかった"
                         f"（{_POST_KILL_DRAIN_SECONDS} 秒待った）"
