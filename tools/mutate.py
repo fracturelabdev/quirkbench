@@ -1431,6 +1431,50 @@ BOUNDARY = [
         "            except ProcessLookupError:\n                # 直前に自分で終了していた",
         "            except ZeroDivisionError:\n                # 直前に自分で終了していた",
     ),
+    # プロファイル版 2 の規則。対象は前後の改行まで含める — docstring に同じ規則名を
+    # ``(deny signal)`` の形で書いており、改行が無いと先に現れる docstring 側を書き換える。
+    (
+        "sandbox/profile.py",
+        "プロファイルで fork を拒否しない",
+        "\n(deny process-fork)\n",
+        "\n",
+    ),
+    (
+        "sandbox/profile.py",
+        "プロファイルで他プロセスへのシグナルを拒否しない",
+        "\n(deny signal)\n",
+        "\n",
+    ),
+    (
+        "sandbox/profile.py",
+        "プロファイルで /Users の読み取りを拒否しない",
+        '\n    (subpath "/Users")',
+        "",
+    ),
+    (
+        "sandbox/profile.py",
+        "プロファイルで /Volumes の読み取りを拒否しない",
+        '\n    (subpath "/Volumes")',
+        "",
+    ),
+    (
+        "sandbox/profile.py",
+        "プロファイルで /private/tmp の読み取りを拒否しない",
+        '\n    (subpath "/private/tmp")',
+        "",
+    ),
+    (
+        "sandbox/profile.py",
+        "プロファイルで /private/var/tmp の読み取りを拒否しない",
+        '\n    (subpath "/private/var/tmp")',
+        "",
+    ),
+    (
+        "sandbox/profile.py",
+        "プロファイルで /private/var/folders の読み取りを拒否しない",
+        '\n    (subpath "/private/var/folders"))',
+        ")",
+    ),
 ]
 
 boundary_mode = "--boundary" in sys.argv

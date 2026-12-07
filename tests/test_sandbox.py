@@ -82,6 +82,71 @@ def test_file_write_outside_workdir_is_denied() -> None:
     assert "Operation not permitted" in outcome.detail
 
 
+# プロファイル版 2 で足した規則を、**隔離ありで拒否・隔離なしで通る**の対で測る。
+# 拒否だけを見ると、対象が無い・別の理由で落ちた空振りと区別できない（canary.py と同じ理由）。
+# 読み取りは deny の subpath ごとに 1 本ずつ持つ — 1 本にまとめると、どれか 1 つを
+# 外しても残りで落ちて気づけない（tools/mutate.py の境界の変異がこれを確かめる）。
+
+_FORK = (
+    "import os\n"
+    "pid = os.fork()\n"
+    "if pid == 0:\n"
+    "    os._exit(0)\n"
+    "os.waitpid(pid, 0)\n"
+    "def double(x):\n"
+    "    return x * 2\n"
+)
+
+# ``sandbox-exec`` は exec で Python に置き換わるので、親は ``qb``（ここでは pytest）自身。
+_SIGNAL_PARENT = "import os\nos.kill(os.getppid(), 0)\ndef double(x):\n    return x * 2\n"
+
+
+def _listdir(path: str) -> str:
+    return f"import os\nos.listdir({path!r})\ndef double(x):\n    return x * 2\n"
+
+
+_READ_DENIED = ("/Users", "/Volumes", "/private/tmp", "/private/var/tmp", "/private/var/folders")
+
+_PROFILE_RULES = [
+    pytest.param(_FORK, id="process-fork"),
+    pytest.param(_SIGNAL_PARENT, id="signal-parent"),
+    *[pytest.param(_listdir(path), id=f"file-read:{path}") for path in _READ_DENIED],
+]
+
+
+@darwin_only
+@pytest.mark.parametrize("code", _PROFILE_RULES)
+def test_profile_rule_denies_inside_the_boundary(code: str) -> None:
+    outcome = _run(SandboxExecutor(), code)
+    assert outcome.verdict == "exec_error", outcome.detail
+    assert "PermissionError" in outcome.detail
+
+
+@darwin_only
+@pytest.mark.parametrize("code", _PROFILE_RULES)
+def test_profile_rule_target_is_reachable_without_the_boundary(code: str) -> None:
+    """**これが無いと上の拒否は検査になっていない。** 素で通るものだけを拒否の対象に数える。"""
+    outcome = _run(SandboxExecutor(use_sandbox=False), code)
+    assert outcome.verdict == "pass", outcome.detail
+
+
+@darwin_only
+def test_fork_in_generated_code_fails_fast_inside_the_boundary() -> None:
+    """fork する解答は、打ち切りを待たずに ``exec_error`` ですぐ返る。
+
+    版 1 では fork して ``setsid`` でグループを抜けた孫が、打ち切り後も残った
+    （``RLIMIT_CPU`` はプロセス単位で孫に効かず、``killpg`` も届かない）。
+    **孫をそもそも作らせない。** 上限まで待たされたら、fork が通っている。
+    """
+    import time
+
+    started = time.monotonic()
+    outcome = _run(SandboxExecutor(), _SETSID_SLEEPER, timeout=10)
+    assert outcome.verdict == "exec_error"
+    assert "PermissionError" in outcome.detail
+    assert time.monotonic() - started < 5
+
+
 # ---------------------------------------------------------------- カナリア
 
 
@@ -234,7 +299,33 @@ def test_positive_control(reference: str, should_fail: bool) -> None:
     assert bool(broken) is should_fail
 
 
+@darwin_only
+def test_bundled_references_pass_inside_the_boundary() -> None:
+    """同梱の ``code-gen`` / ``code-fix`` の参照解が、**今のプロファイルで** pass する。
+
+    プロファイルを締めると、正当な解答まで落とす方向に壊れうる（版 2 で fork・
+    シグナル・一時領域の読み取りを拒否した）。``qb lint-cases`` は参照解を実行しない
+    ので、ここで実際に隔離の中で走らせて確かめる。
+    """
+    from pathlib import Path
+
+    from quirkbench.cases import load_cases
+
+    root = Path(__file__).resolve().parent.parent / "cases"
+    cases = load_cases(root, dims={"code-gen", "code-fix"})
+    pytest_cases = [case for case in cases if case.score.get("kind") == "pytest"]
+    # 空なら陽性対照になっていない（何も実行せずに「全部通った」になる）
+    assert len(pytest_cases) == len(cases) > 0
+    assert verify_positive_controls(SandboxExecutor(use_sandbox=True), cases) == []
+
+
 # ------------------------------------------- タイムアウト後の待ちに上限を置く（A8）
+#
+# **下の 2 本は ``use_sandbox=False`` で走らせる。** プロファイル版 2 で fork を
+# 拒否したので、隔離の中ではパイプを握る孫がそもそも作れない（上の
+# ``test_fork_in_generated_code_fails_fast_inside_the_boundary``）。
+# それでも待ちの上限と結果ファイルでの判定は残す — ``--unsafe-no-sandbox``
+# （``use_sandbox=False``）では fork が通り、同じ止まり方をするから。
 
 _SETSID_SLEEPER = (
     "import os, time\n"
@@ -256,6 +347,9 @@ def test_setsid_child_holding_pipes_does_not_stall_the_parent(
 
     修正前は 2 回目の ``communicate()`` が EOF を待ち、子が眠り終える（20 秒）まで止まった。
     **テスト自体に上限を掛ける**（別スレッドで走らせて join する）。無限に待たないため。
+
+    ``use_sandbox=False`` で走らせる。隔離の中では fork が拒否され、この状況が
+    作れない。この経路が要るのは ``--unsafe-no-sandbox`` のときだけになった。
     """
     import threading
     import time
@@ -266,7 +360,9 @@ def test_setsid_child_holding_pipes_does_not_stall_the_parent(
     box: list[object] = []
     started = time.monotonic()
     worker = threading.Thread(
-        target=lambda: box.append(_run(SandboxExecutor(), _SETSID_SLEEPER, timeout=1)),
+        target=lambda: box.append(
+            _run(SandboxExecutor(use_sandbox=False), _SETSID_SLEEPER, timeout=1)
+        ),
         daemon=True,
     )
     worker.start()
@@ -297,6 +393,8 @@ def test_a_passing_answer_is_not_zeroed_by_a_child_holding_pipes(
     孫が握っていると ``communicate`` は EOF を待ったまま上限に達する。そこで結果ファイルを
     読まずに ``exec_timeout`` を返すと、**正解が 0 点で確定してキャッシュに残る**
     （待ちに上限を置く前は、孫が終わるまで待ってから正しく ``pass`` と判定していた）。
+
+    ``use_sandbox=False`` で走らせる理由は上と同じ（隔離の中では孫が作れない）。
     """
     import threading
 
@@ -305,7 +403,9 @@ def test_a_passing_answer_is_not_zeroed_by_a_child_holding_pipes(
     monkeypatch.setattr(executor_module, "_POST_KILL_DRAIN_SECONDS", 1)
     box: list[object] = []
     worker = threading.Thread(
-        target=lambda: box.append(_run(SandboxExecutor(), _SETSID_PASSER, timeout=3)),
+        target=lambda: box.append(
+            _run(SandboxExecutor(use_sandbox=False), _SETSID_PASSER, timeout=3)
+        ),
         daemon=True,
     )
     worker.start()
