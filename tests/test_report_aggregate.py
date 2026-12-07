@@ -762,7 +762,11 @@ def test_models_with_only_stale_rows_are_named(tmp_path) -> None:
 
 
 def test_unrecovered_errors_skip_failures_of_a_replaced_digest(tmp_path) -> None:
-    """モデルを更新して作り直したら、旧 digest での失敗は数えない（完了キーに digest が入る）。"""
+    """モデルを更新して作り直した組は、旧 digest での失敗を数えない（完了キーに digest が入る）。
+
+    **作り直しが済んでいない組の失敗は数える。** digest が違うだけで捨てると、更新後の
+    実行が途中で止まったとき、まだ生成していない分の失敗が消えて終了コード 0 になる。
+    """
     cases = cases_for(["a"])
     case = cases[0]
     store = _write_hashed(tmp_path, [("m1", "a", 1.0, {"seed": 1, "attempt": 0})], cases)
@@ -773,6 +777,12 @@ def test_unrecovered_errors_skip_failures_of_a_replaced_digest(tmp_path) -> None
     # 現在の digest での失敗は数える
     store.append_generation(_error_row("now", case, seed=2))
     assert aggregate(store, cases).unrecovered_errors == 1
+    # 同じ組の旧 digest での失敗が重なっても 1 件
+    store.append_generation(_error_row("old2", case, seed=2, model_digest="digest-before-update"))
+    assert aggregate(store, cases).unrecovered_errors == 1
+    # 現行の digest でまだ成功していない組の、旧 digest での失敗は数える
+    store.append_generation(_error_row("old3", case, seed=3, model_digest="digest-before-update"))
+    assert aggregate(store, cases).unrecovered_errors == 2
 
 
 # ------------------------------------------------- 回復していない生成失敗

@@ -795,9 +795,16 @@ M += [
     ),
     (
         "report/aggregate.py",
-        "置き換え済みの digest の失敗まで数える（モデル更新後に永久に 1 になる）",
-        "        if digest and digests.get(str(model), digest) != digest:",
-        "        if False:",
+        "置き換え済みの digest の失敗を現行の digest で照合しない（モデル更新後に永久に 1 になる）",
+        '        current = digests.get(str(parts["model"])) or parts["model_digest"]',
+        '        current = parts["model_digest"]',
+    ),
+    (
+        "report/aggregate.py",
+        "置き換え済みの digest の失敗を無条件に捨てる（作り直していない組の失敗が消える）",
+        '        key = _keys.completion_key({**parts, "model_digest": current})\n',
+        '        key = _keys.completion_key({**parts, "model_digest": current})\n'
+        '        if current != parts["model_digest"]:\n            continue\n',
     ),
     (
         "cli.py",

@@ -211,9 +211,10 @@ def _count_unrecovered(
     一律に数えると、全件失敗したモデルを外して回し直しても失敗行は成功に置き換わらないので、
     `qb report` が永久に終了コード 1 になる。外したモデルは `meta.json` から消える。
 
-    **置き換え済みの digest での失敗も数えない**（``digests`` は `meta.json` の現在の値）。
-    完了キーには digest が入るので、モデルを更新して作り直した成功は、旧 digest の失敗と
-    同じキーにならない。数えると、更新後に全件成功しても永久に終了コード 1 になる。
+    **置き換え済みの digest での失敗は、現行の digest（``digests``・`meta.json` の値）の
+    同じ組が成功していれば回復とみなす。** 完了キーには digest が入るので、モデルを更新して
+    作り直した成功は旧 digest の失敗と同じキーにならず、そのまま比べると、更新後に全件
+    成功しても永久に終了コード 1 になる。作り直しが済んでいない組は数える。
     """
     present = {
         str(r.get("model"))
@@ -235,14 +236,15 @@ def _count_unrecovered(
         model = r.get("model")
         if model is not None and str(model) not in present | intended:
             continue
-        digest = r.get("model_digest")
-        if digest and digests.get(str(model), digest) != digest:
-            continue
         parts = _keys.key_parts_from_row(r)
         if parts is None:
             unkeyed += 1
             continue
-        key = _keys.completion_key(parts)
+        # 置き換え済みの digest での失敗は、現行の digest の同じ組で回復を判定する。
+        # digest が違うだけで捨てない — 更新後の実行が途中で止まったとき、
+        # まだ作り直していない組の失敗が消える
+        current = digests.get(str(parts["model"])) or parts["model_digest"]
+        key = _keys.completion_key({**parts, "model_digest": current})
         if key not in succeeded:
             pending.add(key)
     return len(pending) + unkeyed
