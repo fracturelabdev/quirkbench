@@ -280,3 +280,78 @@ def test_candidate_must_define_the_entry_point_at_top_level() -> None:
 def test_syntax_error_keeps_format_broken_reachable() -> None:
     parsed = P.parse("```python\ndef solve(x)\n    return x\n```", CODE_SPEC)
     assert parsed.syntax_error is not None
+
+
+# ------------------------------------------------ 前置きの括弧を飛ばして JSON を採る
+
+
+@pytest.mark.parametrize(
+    ("raw", "value"),
+    [
+        ('Here is the result [as requested]: {"a": 1}', {"a": 1}),
+        ('Note {x} first. {"a": 1}', {"a": 1}),
+        ('[draft] {unclosed ... [also] {"a": [1, 2]}', {"a": [1, 2]}),
+        # 前置きの括弧がたまたま JSON として通る場合は従来どおり先頭を採る
+        ('[1]: {"a": 1}', [1]),
+    ],
+)
+def test_json_skips_unparsable_bracket_candidates(raw: str, value: object) -> None:
+    parsed = P.parse(raw, JSON_SPEC)
+    assert parsed.format_ok is True
+    assert parsed.json_value == value
+
+
+def test_json_candidate_span_follows_the_chosen_candidate() -> None:
+    """``preamble`` は採った候補の位置から計算する。"""
+    raw = 'Here is the result [as requested]: {"a": 1}'
+    parsed = P.parse(raw, JSON_SPEC)
+    assert parsed.payload == '{"a": 1}'
+    assert parsed.preamble == "Here is the result [as requested]:"
+
+
+def test_json_inner_structure_is_a_candidate_after_a_failed_outer() -> None:
+    """外側が通らなければ、開始位置の次の括弧から探し直す。内側も候補。"""
+    parsed = P.parse('{x: {"a": 1}}', JSON_SPEC)
+    assert parsed.format_ok is True
+    assert parsed.json_value == {"a": 1}
+
+
+def test_json_with_no_parsable_candidate_reports_the_first_one() -> None:
+    parsed = P.parse("see [as requested] and {x}", JSON_SPEC)
+    assert parsed.format_ok is False
+    assert parsed.payload == "[as requested]"
+    assert parsed.json_error is not None
+
+
+def test_json_unclosed_first_candidate_keeps_the_unclosed_flag() -> None:
+    parsed = P.parse('{"a": [1, 2', JSON_SPEC)
+    assert parsed.format_ok is False
+    assert parsed.unclosed == ("json",)
+
+
+def test_json_unclosed_candidate_is_skipped_for_a_later_good_one() -> None:
+    parsed = P.parse('{"a": [1, 2 then {"b": 1}', JSON_SPEC)
+    assert parsed.format_ok is True
+    assert parsed.json_value == {"b": 1}
+    assert parsed.unclosed == ()
+
+
+def test_fenced_extractor_does_not_search_for_other_candidates() -> None:
+    spec = {"format": "json", "extract": "fenced"}
+    parsed = P.parse('```json\n[x] {"a": 1}\n```', spec)
+    assert parsed.format_ok is False
+
+
+def test_json_candidate_search_is_capped() -> None:
+    """括弧だけが続く応答で二乗に増えないよう、試す開始位置に上限を置く。"""
+    ok = P.parse("[x] " * (P.MAX_JSON_CANDIDATES - 1) + '{"a": 1}', JSON_SPEC)
+    assert ok.format_ok is True
+    capped = P.parse("[x] " * P.MAX_JSON_CANDIDATES + '{"a": 1}', JSON_SPEC)
+    assert capped.format_ok is False
+    assert capped.payload == "[x]"
+
+
+def test_find_balanced_starts_from_begin() -> None:
+    assert P.find_balanced("[a] {b}", 0) == (0, 3, True)
+    assert P.find_balanced("[a] {b}", 1) == (4, 7, True)
+    assert P.find_balanced("[a] {b}", 5) is None

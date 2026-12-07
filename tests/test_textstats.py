@@ -99,3 +99,24 @@ def test_long_period_repetition_is_detected() -> None:
     )
     assert len(unit) > T.MAX_REPEAT_PERIOD
     assert T.max_repeat(unit * 4).runs >= 3
+
+
+@pytest.mark.parametrize(
+    ("text", "items"),
+    [
+        ("**1.** a\n**2.** b", ("a", "b")),
+        ("__1.__ a\n__2.__ b", ("a", "b")),
+        ("**1. a**\n**2. b**", ("a**", "b**")),
+        ("- 1. a\n- 2. b", ("a", "b")),
+        ("* 1) a\n+ 2) b", ("a", "b")),
+        ("1. **a** b", ("**a** b",)),
+        ("1.**a** b", ("**a** b",)),
+        ("1. a\n2) b\n１．あ\n1、い", ("a", "b", "あ", "い")),
+    ],
+)
+def test_numbered_items_tolerate_markdown_decoration(text: str, items: tuple[str, ...]) -> None:
+    assert T.extract_items(text, "numbered_list") == items
+
+
+def test_numbered_items_do_not_match_a_bare_emphasis_line() -> None:
+    assert T.extract_items("**bold** text\n- a\n* b", "numbered_list") == ()
