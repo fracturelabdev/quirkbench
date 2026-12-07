@@ -334,7 +334,16 @@ def aggregate(store: RunStore, cases: list[Case]) -> Aggregation:
     # 現行の生成が 1 件も無いのに stale 行だけあるケースとモデル。
     # ケースは cases_table から、モデルは列ごと、黙って消える
     current_ids = {str(g.get("case_id")) for g in generations.values()}
-    stale_only = sorted({str(g.get("case_id")) for g in stale_rows} - current_ids)
+    # 古い定義での**失敗行**も「行があった」証拠に数える。失敗行は stale なので
+    # 回復していない失敗に入らず、成功行が無いので表にも出ない。ここで拾わないと消える
+    stale_failed_ids = {
+        str(r.get("case_id"))
+        for r in raw
+        if r.get("error") and str(r.get("case_id")) in by_id and is_stale(r, by_id)
+    }
+    stale_only = sorted(
+        ({str(g.get("case_id")) for g in stale_rows} | stale_failed_ids) - current_ids
+    )
     current_models = {str(g.get("model")) for g in generations.values()}
     stale_only_models = sorted(
         m

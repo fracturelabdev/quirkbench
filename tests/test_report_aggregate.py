@@ -674,6 +674,23 @@ def test_stale_only_names_cases_without_a_current_generation(tmp_path) -> None:
     assert agg.stale_only == ["b", "c"]
 
 
+def test_stale_only_names_a_case_whose_only_rows_are_stale_failures(tmp_path) -> None:
+    """古い定義での失敗行しか無いケースも名指しする。
+
+    失敗行は stale なので「回復していない失敗」に数えず、成功行が無いので表にも出ない。
+    ここで拾わないと、プロンプトを変えたケースがどこにも現れずに消える。
+    現行の成功があるケースと、定義に無いケースは入れない。
+    """
+    cases = cases_for(["a", "b"])
+    store = _write_hashed(tmp_path, [("m1", "a", 1.0, {})], cases)
+    store.append_generation(_error_row("e-b", cases[1], prompt_hash="OLD"))
+    store.append_generation(_error_row("e-a", cases[0], prompt_hash="OLD"))
+    store.append_generation({**_error_row("e-x", cases[1], prompt_hash="OLD"), "case_id": "gone"})
+    agg = aggregate(store, cases)
+    assert agg.stale_only == ["b"]
+    assert agg.unrecovered_errors == 0
+
+
 def test_stale_only_is_counted_within_the_given_cases(tmp_path) -> None:
     cases = cases_for(["a", "b"])
     store = _write_hashed(

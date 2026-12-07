@@ -975,6 +975,18 @@ M += [
     ),
     (
         "report/aggregate.py",
+        "古い定義での失敗行しか無いケースを名指ししない（どこにも現れずに消える）",
+        "| stale_failed_ids) - current_ids",
+        ") - current_ids",
+    ),
+    (
+        "report/aggregate.py",
+        "定義に無いケースの古い失敗行まで名指しする",
+        'if r.get("error") and str(r.get("case_id")) in by_id and is_stale(r, by_id)',
+        'if r.get("error") and is_stale(r, {**by_id, str(r.get("case_id")): cases[0]})',
+    ),
+    (
+        "report/aggregate.py",
         "回復していない生成失敗を常に 0 にする",
         "unrecovered_errors=_count_unrecovered(raw, by_id, intended, digests),",
         "unrecovered_errors=0,",
