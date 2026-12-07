@@ -29,8 +29,16 @@ from . import Executor, ScoreResult
 #: 期待値が ``2`` なら偶然一致していた。**`qb lint-cases` で強制する。**
 MIN_CONTAINS_LENGTH = 4
 
-#: 数値らしき並び。符号・桁区切りのカンマ・小数点を含む
-_NUMBER_RE = re.compile(r"[-+]?\d[\d,]*(?:\.\d+)?")
+#: 数値らしき並び。符号・桁区切りのカンマ・小数点を含む。
+#:
+#: **数字や ``)`` の直後のハイフンは負号にしない。** ``2024-05-17`` は日付、
+#: ``1000-150=850`` は式で、``-5`` `-17` と読むと**最後の数値**を採る numeric が
+#: 符号だけ違う値を答えとみなす。``5 - 8 = -3`` や ``x = -5`` のように
+#: 直前が空白や文字なら、従来どおり負号として読む
+_NUMBER_RE = re.compile(r"(?:(?<![\d)])-|\+)?\d[\d,]*(?:\.\d+)?")
+
+#: 数学用のマイナス（U+2212）。NFKC は ASCII のハイフンに畳まない
+_MINUS_SIGN = "\u2212"
 
 
 def normalize_answer(text: str) -> str:
@@ -39,9 +47,14 @@ def normalize_answer(text: str) -> str:
 
 
 def find_numbers(text: str) -> list[float]:
-    """本文中の数値をすべて拾う。桁区切りのカンマは取り除く。"""
+    """本文中の数値をすべて拾う。桁区切りのカンマは取り除く。
+
+    U+2212 は照合の前に ASCII のハイフンへ置き換える。``normalize_answer`` 自体は
+    変えない（``score_exact`` も使い、文字列の一致には置き換えを掛けないため）。
+    """
     out: list[float] = []
-    for match in _NUMBER_RE.finditer(normalize_answer(text)):
+    folded = normalize_answer(text).replace(_MINUS_SIGN, "-")
+    for match in _NUMBER_RE.finditer(folded):
         try:
             out.append(float(match.group(0).replace(",", "")))
         except ValueError:  # pragma: no cover - 正規表現が保証する
