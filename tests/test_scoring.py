@@ -356,3 +356,35 @@ def test_error_score_rows_are_not_marked_done(tmp_path) -> None:  # type: ignore
         executor = _CountingExecutor()
         summary = score_run(store, [case], executor=executor, fingerprint="fp")
     assert summary.scored == 1, "error 行が完了として扱われている"
+
+
+class _SwitchableExecutor:
+    """verdict を後から替えられる stub。基盤が直った状況を作る。"""
+
+    sandbox_applied = True
+
+    def __init__(self, verdict: str) -> None:
+        self.verdict = verdict
+
+    def run(self, **kwargs: object) -> dict[str, object]:
+        return {"verdict": self.verdict, "detail": "spawn failed"}
+
+
+def test_infra_failure_writes_no_score_row_and_is_rescored_later(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """基盤失敗を 0 点の行にすると、次回は採点済みとして飛ばされ永久に 0 点になる。"""
+    from quirkbench.scoring import score_run
+    from quirkbench.store import RunStore
+
+    case = _code_case(tmp_path)
+    with RunStore(tmp_path, "r") as store:
+        store.append_generation(_gen_row("g0", "def double(x):\n    return x * 2\n"))
+        first = score_run(store, [case], executor=_SwitchableExecutor("infra"), fingerprint="fp")
+        assert store.scores()[0] == []
+        assert first.infra == 1
+        assert first.scored == 0
+        second = score_run(store, [case], executor=_SwitchableExecutor("pass"), fingerprint="fp")
+        rows = store.scores()[0]
+    assert second.infra == 0
+    assert second.scored == 1
+    assert len(rows) == 1
+    assert rows[0]["score"] == 1.0

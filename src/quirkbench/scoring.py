@@ -40,6 +40,8 @@ class ScoreSummary:
     generation_errors: int = 0
     unsupported: dict[str, int] = field(default_factory=dict)
     missing_cases: dict[str, int] = field(default_factory=dict)
+    #: 基盤失敗で採点しなかった件数（母数外）。`scored` にも `done` にも入れない
+    infra: int = 0
     #: 実際にサンドボックスを起動した回数と、キャッシュで済んだ回数。
     #: S3 の完了条件（2 回目は実行 0 回）を機械で確かめるために持つ。
     exec_runs: int = 0
@@ -189,6 +191,11 @@ def score_run(
         except scorers.ScorerNotImplemented as exc:
             kind = str(exc)
             summary.unsupported[kind] = summary.unsupported.get(kind, 0) + 1
+            continue
+        except scorers.InfraFailure:
+            # **行を追記しない・`done` に入れない。** 追記すると次回は採点済みとして
+            # 飛ばされ、基盤が直っても 0 点のまま固定される
+            summary.infra += 1
             continue
         # 同じ gen_id の成功行が 2 行ある run（中間破損を挟んだ再生成など）で
         # 二重に採点しないよう、追記のたびに更新する

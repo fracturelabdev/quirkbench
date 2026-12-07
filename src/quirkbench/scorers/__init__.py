@@ -93,6 +93,15 @@ class ScorerNotImplemented(NotImplementedError):
     """その ``score.kind`` の採点器がまだ無い。段階的に実装するため例外にする。"""
 
 
+class InfraFailure(RuntimeError):
+    """実行器が基盤失敗（``verdict: "infra"``・子が起動しなかった等）を返した。
+
+    **0 点の ``ScoreResult`` にしない。** 基盤失敗は母数外（§12.6）で、行にすると
+    次回は採点済みとして飛ばされ、レポートでは「モデルが書けなかった」になる。
+    ``execcache`` が基盤失敗をキャッシュしないのと同じ理由で、採点側も固定しない。
+    """
+
+
 class ExecutorRequired(RuntimeError):
     """実行採点なのに実行器が渡されていない。
 

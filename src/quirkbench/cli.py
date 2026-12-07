@@ -231,6 +231,11 @@ def _cmd_score(args: argparse.Namespace) -> int:
         print(f"  未実装の score.kind {kind!r}: {count} 件を採点していない")
     for case_id, count in sorted(summary.missing_cases.items()):
         print(f"  ケース定義が見つからない {case_id!r}: {count} 件を採点していない")
+    if summary.infra:
+        print(
+            f"  基盤失敗で採点していない: {summary.infra} 件。"
+            "原因を取り除いて qb score を回し直すと再採点される"
+        )
     return 0
 
 

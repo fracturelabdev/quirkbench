@@ -18,7 +18,7 @@ from .. import failures
 from ..cases import Case
 from ..embed import Embedder
 from ..parse import Parsed
-from . import Executor, ExecutorRequired, ScoreResult
+from . import Executor, ExecutorRequired, InfraFailure, ScoreResult
 
 #: 実行採点が付けうるタグ。宣言しておかないと「適用して 0 件」と
 #: 「そもそも見ていない」が区別できない（§6-B）。
@@ -79,6 +79,12 @@ def from_outcome(outcome: Any, *, check_source: str) -> ScoreResult:
     else:
         raw = getattr(outcome, "verdict", "")
     verdict = str(raw)
+    if verdict == "infra":
+        # キャッシュ行は dict なので、detail は dict からも読む
+        raw_detail = (
+            outcome.get("detail") if isinstance(outcome, dict) else getattr(outcome, "detail", "")
+        )
+        raise InfraFailure(str(raw_detail or "")[:500])
     sub: dict[str, Any] = {
         "executed": True,
         "verdict": verdict,
