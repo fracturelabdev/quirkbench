@@ -221,7 +221,7 @@ def stability(store: RunStore, cases: list[Case]) -> Stability:
         missing: dict[str, int] = {}
         for dropped_task in tasks:
             subset = [c for c in cases if not (c.dim == dim and c.task == dropped_task)]
-            got = _replicate_z(aggregate(store, subset), dim)
+            got = _replicate_z(aggregate(store, subset, all_cases=cases), dim)
             seen_models |= set(got)
             for model in seen_models:
                 if model in got:

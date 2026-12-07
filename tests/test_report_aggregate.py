@@ -656,6 +656,51 @@ def test_rows_of_cases_outside_the_subset_are_not_stale(tmp_path) -> None:
     assert agg.stale == 0
 
 
+def test_stale_only_names_cases_without_a_current_generation(tmp_path) -> None:
+    """stale と現行が揃うケースは入れない。stale 行だけのケースを id 順で入れる。"""
+    cases = cases_for(["a", "b", "c"])
+    store = _write_hashed(
+        tmp_path,
+        [
+            ("m1", "a", 1.0, {}),
+            ("m1", "a", 0.0, {"prompt_hash": "OLD"}),
+            ("m1", "c", 1.0, {"options_hash": "OLD"}),
+            ("m1", "b", 1.0, {"prompt_hash": "OLD"}),
+        ],
+        cases,
+    )
+    agg = aggregate(store, cases)
+    assert agg.stale == 3
+    assert agg.stale_only == ["b", "c"]
+
+
+def test_stale_only_is_counted_within_the_given_cases(tmp_path) -> None:
+    cases = cases_for(["a", "b"])
+    store = _write_hashed(
+        tmp_path, [("m1", "a", 1.0, {}), ("m1", "b", 1.0, {"prompt_hash": "OLD"})], cases
+    )
+    assert aggregate(store, cases[:1], all_cases=cases).stale_only == []
+
+
+def test_stale_judgement_uses_all_cases_for_a_subset(tmp_path) -> None:
+    """抜いたケースの stale 行（別の ollama_version）が、部分集合の整合検査にかからない。"""
+    cases = cases_for(["a", "b"])
+    store = _write_hashed(
+        tmp_path,
+        [
+            ("m1", "a", 1.0, {}),
+            ("m1", "b", 1.0, {}),
+            ("m1", "b", 0.0, {"options_hash": "OLD", "ollama_version": "0.30.0"}),
+        ],
+        cases,
+    )
+    assert aggregate(store, cases).stale == 1
+    subset = cases[:1]
+    with pytest.raises(InconsistentRun):
+        aggregate(store, subset)
+    assert aggregate(store, subset, all_cases=cases).models == ["m1"]
+
+
 # ------------------------------------------------- モデル間で件数が揃わないケース
 
 

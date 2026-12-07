@@ -263,3 +263,35 @@ class TestGateAudit:
         )
         store = build_run(tmp_path, [("reason-x-ja", "1")])
         assert gate_audit(store, [other], PlanarEmbedder()).cases == []
+
+
+class TestGateAuditStale:
+    def test_旧応答の案は材料に入れない(self, tmp_path) -> None:
+        """旧プロンプトへの応答を AUC に混ぜると、直した後のゲートを測れない。"""
+        cases = [
+            ideate_case("ideate-a-ja", "a", "ja", "お題A"),
+            ideate_case("ideate-b-ja", "b", "ja", "お題B"),
+        ]
+        store = build_run(
+            tmp_path,
+            [
+                ("ideate-a-ja", numbered("あさ", "いち", "うみ")),
+                ("ideate-b-ja", numbered("かぜ", "きし", "くも")),
+            ],
+        )
+        store.append_generation(
+            {
+                "gen_id": "old",
+                "model": "m",
+                "case_id": "ideate-a-ja",
+                "seed": 1000,
+                "prompt_hash": "OLD",
+                "response": numbered("えき", "おか", "かお", "きく"),
+                "error": None,
+            }
+        )
+        result = gate_audit(store, cases, PlanarEmbedder())
+        target = next(c for c in result.cases if c.case_id == "ideate-a-ja")
+        assert target.positives == 3
+        other = next(c for c in result.cases if c.case_id == "ideate-b-ja")
+        assert other.controls == 3

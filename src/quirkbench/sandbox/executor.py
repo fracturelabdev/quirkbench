@@ -285,6 +285,9 @@ class SandboxExecutor:
                         f"（{_POST_KILL_DRAIN_SECONDS} 秒待った）"
                     ),
                     returncode=proc.poll(),
+                    # 作業ディレクトリを走査せずに返る。既定の complete のままだと
+                    # 「走査して異常なし」と読める
+                    workdir_scan="skipped",
                 )
 
         lines = _read_result(result_path)

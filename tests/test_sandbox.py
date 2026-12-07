@@ -330,6 +330,7 @@ def test_stuck_pipes_return_exec_timeout_with_bounded_wait(monkeypatch: pytest.M
 
     proc = _StuckPopen.instances[0]
     assert outcome.verdict == "exec_timeout"
+    assert outcome.workdir_scan == "skipped"
     assert "パイプ" in outcome.detail
     assert proc.timeouts == [3, executor_module._POST_KILL_DRAIN_SECONDS]
     assert proc.killed

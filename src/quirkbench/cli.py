@@ -265,7 +265,7 @@ def _cmd_report(args: argparse.Namespace) -> int:
     out_dir = args.out / args.run
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "report.md").write_text(render_profile.render(agg), encoding="utf-8")
-    seed = render_compare.pick_seed(store)
+    seed = render_compare.pick_seed(store, cases)
     (out_dir / "compare.md").write_text(
         render_compare.render(store, cases, seed=seed, all_seeds=args.all_seeds),
         encoding="utf-8",
@@ -288,10 +288,16 @@ def _cmd_report(args: argparse.Namespace) -> int:
             print(f"  {dim.dim}: 識別力のあるケースが 0 件なので z を出していない")
         elif not dim.z_is_trusted:
             print(f"  {dim.dim}: 識別力のあるケースが {dim.discriminating_cases} 件。z は要注意")
-    # stale と uneven は集計値からは見えないので、標準エラーにも出す
+    # stale・stale_only・uneven は集計値からは見えないので、標準エラーにも出す
     if agg.stale:
         print(
             f"  警告: 現行のケース定義と合わない生成が {agg.stale} 件。集計から除いた",
+            file=sys.stderr,
+        )
+    for case_id in agg.stale_only:
+        print(
+            f"  警告: 現行のケース定義で作った生成が 1 件も無いケース {case_id}。"
+            "qb run で作り直すこと",
             file=sys.stderr,
         )
     for item in agg.uneven:
@@ -300,7 +306,7 @@ def _cmd_report(args: argparse.Namespace) -> int:
             f"  警告: モデル間で件数が揃っていないケース {item.case_id}: {counts}", file=sys.stderr
         )
     # report.md と compare.md は書いたうえで、部分的な結果は成功として返さない
-    return 1 if (agg.unscored or agg.stale or agg.uneven) else 0
+    return 1 if (agg.unscored or agg.stale_only or agg.uneven) else 0
 
 
 def _cmd_stability(args: argparse.Namespace) -> int:

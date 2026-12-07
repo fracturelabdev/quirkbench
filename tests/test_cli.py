@@ -518,7 +518,8 @@ def test_score_generation_errors_do_not_change_the_exit_code(tmp_path):
     assert cli.main(_score_argv(cases, runs)) == 0
 
 
-def test_report_exits_1_on_stale_and_names_it_on_stderr(tmp_path, capsys):
+def test_report_exits_0_when_stale_rows_remain_after_a_rerun(tmp_path, capsys):
+    """直して作り直したあとも、古い行は追記専用の jsonl から消えない。件数の警告だけ出す。"""
     cases, runs, out = tmp_path / "cases", tmp_path / "runs", tmp_path / "reports"
     _write_two_cases(cases)
     _write_profile_run(runs)
@@ -531,17 +532,38 @@ def test_report_exits_1_on_stale_and_names_it_on_stderr(tmp_path, capsys):
             "model_digest": "digest-m-a",
             "ollama_version": "0.32.13",
             "case_id": "c1",
-            "seed": 1001,
+            "seed": 5,
             "prompt_hash": "OLD",
             "response": "x",
         },
     )
     capsys.readouterr()
 
-    assert cli.main(_report_argv(cases, runs, out)) == 1
-    assert (out / "r1" / "report.md").exists()
-    assert (out / "r1" / "compare.md").exists()
+    assert cli.main(_report_argv(cases, runs, out)) == 0
     assert "現行のケース定義と合わない生成が 1 件" in capsys.readouterr().err
+    # 旧プロンプトの行だけが持つ小さい seed を、比較ビューの seed に選ばない
+    assert "seed = 1000" in (out / "r1" / "compare.md").read_text(encoding="utf-8")
+
+
+def test_report_exits_1_when_a_case_has_only_stale_rows(tmp_path, capsys):
+    cases, runs, out = tmp_path / "cases", tmp_path / "runs", tmp_path / "reports"
+    _write_two_cases(cases)
+    _write_profile_run(runs)
+    # c2 の生成を全部旧プロンプトのものにする（作り直していない）
+    path = runs / "r1" / "generations.jsonl"
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    for row in rows:
+        if row["case_id"] == "c2":
+            row["prompt_hash"] = "OLD"
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    cli.main(_score_argv(cases, runs))
+    capsys.readouterr()
+
+    assert cli.main(_report_argv(cases, runs, out)) == 1
+    err = capsys.readouterr().err
+    assert "現行のケース定義で作った生成が 1 件も無いケース c2" in err
+    assert "qb run で作り直すこと" in err
+    assert "`c2`" in (out / "r1" / "report.md").read_text(encoding="utf-8")
 
 
 def test_report_exits_1_on_uneven_and_names_the_case(tmp_path, capsys):

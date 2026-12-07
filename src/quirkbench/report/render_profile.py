@@ -63,8 +63,13 @@ def render(agg: Aggregation) -> str:
         f"- 採点行が見つからなかった生成: **{agg.unscored}** 件",
         "- 現行のケース定義と合わない生成（プロンプトか options が変わった）: "
         f"**{agg.stale}** 件。集計から除いた",
-        "",
     ]
+    if agg.stale_only:
+        listed = ", ".join(f"`{c}`" for c in agg.stale_only)
+        out.append(
+            f"  - うち、現行の定義で作った生成が 1 件も無いケース: {listed}（集計に出ていない）"
+        )
+    out.append("")
     out += _profile_table(agg, names)
     out += _cases_table(agg, names)
     out += _uneven_table(agg, names)
