@@ -654,3 +654,35 @@ def test_rows_of_cases_outside_the_subset_are_not_stale(tmp_path) -> None:
     )
     agg = aggregate(store, cases[:1])
     assert agg.stale == 0
+
+
+# ------------------------------------------------- モデル間で件数が揃わないケース
+
+
+def test_uneven_names_cases_where_counts_differ(tmp_path) -> None:
+    """片方が 1 件少ない・片方が丸ごと居ない・揃っている、の 3 通り。集計値は変えない。"""
+    store = build(
+        tmp_path,
+        [
+            # a: m1 が 2 件、m2 が 1 件
+            ("m1", "a", 1, 1.0),
+            ("m1", "a", 2, 0.0),
+            ("m2", "a", 1, 0.5),
+            # b: m1 だけ
+            ("m1", "b", 1, 1.0),
+            # c: 揃っている
+            ("m1", "c", 1, 1.0),
+            ("m2", "c", 1, 0.0),
+        ],
+    )
+    agg = aggregate(store, cases_for(["a", "b", "c"]))
+    got = {u.case_id: u.n_by_model for u in agg.uneven}
+    assert got == {"a": {"m1": 2, "m2": 1}, "b": {"m1": 1, "m2": 0}}
+    assert [u.case_id for u in agg.uneven] == ["a", "b"]
+    by_case = {c.case_id: c for c in agg.cases}
+    assert by_case["a"].by_model == {"m1": 0.5, "m2": 0.5}
+
+
+def test_uneven_is_empty_when_counts_match(tmp_path) -> None:
+    store = build(tmp_path, [("m1", "a", 1, 1.0), ("m2", "a", 1, 0.0)])
+    assert aggregate(store, cases_for(["a"])).uneven == []

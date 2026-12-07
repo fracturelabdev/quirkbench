@@ -97,6 +97,14 @@ class Perf:
     load_ms_median: float
 
 
+@dataclass(frozen=True)
+class UnevenCase:
+    """モデル間で件数が揃っていないケース。``n_by_model`` は全モデル分（居なければ 0）。"""
+
+    case_id: str
+    n_by_model: dict[str, int]
+
+
 @dataclass
 class Aggregation:
     run_id: str
@@ -113,6 +121,9 @@ class Aggregation:
     #: 現行のケース定義と合わない生成（`prompt_hash` / `options_hash` が違う）。
     #: 集計から除いた件数で、`unscored` には数えない
     stale: int = 0
+    #: 件数がモデル間で揃っていないケース（ケース名順）。残差は「そのケースに居るモデルだけ」で
+    #: 平均を取るので、件数の差は集計値からは見えない。集計値は変えず、名指しだけする
+    uneven: list[UnevenCase] = field(default_factory=list)
     total_generations: int = 0
     generation_errors: int = 0
     ollama_version: str = ""
@@ -300,6 +311,11 @@ def aggregate(store: RunStore, cases: list[Case]) -> Aggregation:
                 },
             )
         )
+
+    for stat in result.cases:
+        counts = {m: stat.n_by_model.get(m, 0) for m in models}
+        if len(set(counts.values())) > 1:
+            result.uneven.append(UnevenCase(stat.case_id, counts))
 
     # --- 次元単位
     for dim in sorted({c.dim for c in result.cases}):

@@ -93,6 +93,32 @@ def test_trusted_z_has_no_mark(tmp_path) -> None:
     assert f"σ{UNTRUSTED_MARK}" not in text
 
 
+def test_uneven_section_lists_cases_in_name_order(tmp_path) -> None:
+    store = build(
+        tmp_path,
+        [
+            ("b-model", "z", 0, 1.0),
+            ("a-model", "z", 0, 0.0),
+            ("a-model", "z", 1, 0.0),
+            ("a-model", "y", 0, 1.0),
+            ("b-model", "y", 0, 0.0),
+            ("a-model", "x", 0, 1.0),
+        ],
+    )
+    text = render_profile(aggregate(store, [case_of("x"), case_of("y"), case_of("z")]))
+    assert "## モデル間で件数が揃っていないケース" in text
+    assert "欠けたモデルはその分だけ有利・不利に見えうる" in text
+    section = text.split("## モデル間で件数が揃っていないケース")[1]
+    assert section.index("`x`") < section.index("`z`")
+    assert "`y`" not in section
+
+
+def test_uneven_section_is_omitted_when_counts_match(tmp_path) -> None:
+    store = build(tmp_path, [("a", "c", 0, 0.0), ("b", "c", 0, 1.0)])
+    text = render_profile(aggregate(store, [case_of("c")]))
+    assert "件数が揃っていない" not in text
+
+
 def test_stale_generations_are_stated_at_the_top(tmp_path) -> None:
     store = build(tmp_path, [("a", "c", 0, 0.0), ("b", "c", 0, 1.0)])
     store.append_generation(

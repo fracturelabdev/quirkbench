@@ -67,6 +67,7 @@ def render(agg: Aggregation) -> str:
     ]
     out += _profile_table(agg, names)
     out += _cases_table(agg, names)
+    out += _uneven_table(agg, names)
     out += _gate_table(agg, names)
     out += _floor_table(agg, names)
     out += _ja_penalty_table(agg, names)
@@ -188,6 +189,30 @@ def _gate_table(agg: Aggregation, names: dict[str, str]) -> list[str]:
             value = case.gate_drop_by_model.get(model)
             cells.append(NA if value is None else f"{value:.3f}")
         out.append(_row([f"`{case.case_id}`", *cells]))
+    out.append("")
+    return out
+
+
+def _uneven_table(agg: Aggregation, names: dict[str, str]) -> list[str]:
+    """モデル間で件数が揃っていないケース。該当が無ければ節ごと出さない。
+
+    行はケース名順・列はモデル名の辞書順（`agg.models` は整列済み）。
+    **件数や値で並べ替えない** — 順位表に見える並べ方を避ける。
+    """
+    if not agg.uneven:
+        return []
+    out = [
+        "## モデル間で件数が揃っていないケース",
+        "",
+        "残差はそのケースに居るモデルだけで平均を取るので、"
+        "欠けたモデルはその分だけ有利・不利に見えうる。件数は生成の件数（0 は 1 件も無い）。",
+        "",
+    ]
+    out += _header(["ケース", *[f"`{names[m]}`" for m in agg.models]])
+    for item in sorted(agg.uneven, key=lambda u: u.case_id):
+        out.append(
+            _row([f"`{item.case_id}`", *[str(item.n_by_model.get(m, 0)) for m in agg.models]])
+        )
     out.append("")
     return out
 
