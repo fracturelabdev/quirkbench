@@ -850,14 +850,14 @@ M += [
     (
         "report/aggregate.py",
         "stale_only を常に空にする",
-        '    stale_only = sorted({str(g.get("case_id")) for g in stale_rows} - current_ids)',
-        "    stale_only: list[str] = []",
+        "    stale_only = sorted(\n        ({str(g",
+        "    stale_only = sorted(\n        set[str]() and ({str(g",
     ),
     (
         "report/aggregate.py",
         "stale_only に現行の生成があるケースまで入れる",
-        '    stale_only = sorted({str(g.get("case_id")) for g in stale_rows} - current_ids)',
-        '    stale_only = sorted({str(g.get("case_id")) for g in stale_rows})',
+        " | stale_failed_ids) - current_ids\n",
+        " | stale_failed_ids)\n",
     ),
     (
         "report/aggregate.py",
