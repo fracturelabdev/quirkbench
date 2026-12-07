@@ -28,6 +28,10 @@ _KILL_RETURNCODES = frozenset({-9, -24})
 _SCAN_MAX_ENTRIES = 10_000
 _SCAN_MAX_SECONDS = 2.0
 
+#: 打ち切って殺した後にパイプの EOF を待つ上限（秒）。子が自分のグループを抜けて
+#: パイプを握り続けると EOF が来ない。
+_POST_KILL_DRAIN_SECONDS = 5
+
 _CHILD = Path(__file__).with_name("_child.py")
 
 
@@ -254,8 +258,45 @@ class SandboxExecutor:
         try:
             out, err = proc.communicate(timeout=timeout_seconds)
         except subprocess.TimeoutExpired:
-            os.killpg(os.getpgid(proc.pid), 9)
-            out, err = proc.communicate()
+            try:
+                os.killpg(os.getpgid(proc.pid), 9)
+            except ProcessLookupError:
+                # 直前に自分で終了していた。既に居ないなら殺す目的は達している
+                pass
+            try:
+                out, err = proc.communicate(timeout=_POST_KILL_DRAIN_SECONDS)
+            except subprocess.TimeoutExpired:
+                # 生成コードが fork して ``os.setsid()`` でグループを抜け、継承した
+                # stdout/stderr を握ったまま眠っている。EOF を待つと親が止まり続ける。
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+                for pipe in (proc.stdout, proc.stderr):
+                    if pipe is not None:
+                        pipe.close()
+                out, err = b"", b""
+                if proc.poll() is None:
+                    # 殺したはずの子がまだ回収できない。結果ファイルは書きかけかもしれない。
+                    # **``infra`` にしない** — ここに来るのは実時間の上限を超えた後だけで、
+                    # 解答の決定的な振る舞いである。``infra`` は採点されず次回また試される
+                    # ので、同じ解答が毎回ここで待たされる
+                    return ExecOutcome(
+                        verdict="exec_timeout",
+                        detail=(
+                            "タイムアウト後もパイプが閉じなかった"
+                            f"（{_POST_KILL_DRAIN_SECONDS} 秒待った）"
+                        ),
+                        returncode=None,
+                        # 作業ディレクトリを走査せずに返る。既定の complete のままだと
+                        # 「走査して異常なし」と読める
+                        workdir_scan="skipped",
+                    )
+                # 子自身は終了している（握っているのは孫）。**ここで ``exec_timeout`` に
+                # 固定しない** — 解答が正しく終わって ``pass`` を書いたあとでも、孫が握って
+                # いれば上限に達する。固定すると正解が 0 点でキャッシュに残る。
+                # 下の通常の判定へ進む: 殺された子は returncode -9 で ``exec_timeout``、
+                # 自分で終わった子は結果ファイルの verdict になる
 
         lines = _read_result(result_path)
         if canary is not None:

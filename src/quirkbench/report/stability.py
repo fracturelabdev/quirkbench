@@ -253,9 +253,8 @@ def _replicate_z(replicate: Aggregation, dim: str) -> dict[str, float]:
     """1 件抜きの再集計から、**`dims` の z だけ**を取り出す。
 
     **複製の `Aggregation` は `dims` 以外どれも意味を持たない。**
-    `aggregate` は生成行を絞らず `_pick_scores` だけが対象外ケースを捨てるので、
-    複製では `unscored` が抜いたケースの生成件数だけ膨らみ（実測で 0 → 120）、
-    `failure_counts` は母数が欠け、`perf` と `total_generations` は全件のまま残る。
+    抜いたケースの生成は複製では `undefined` に数えられ、`failure_counts` は母数が欠け、
+    `total_generations` は全件のまま残る。
 
     **型としては全部読めてしまう**ので、読める場所を関数 1 つに絞る。
     ここを経由しない読み方が増えたら、その時点で静かに壊れる（独立レビューで指摘された）。

@@ -102,6 +102,25 @@ def test_disagreeing_cases_flip_the_sign(tmp_path) -> None:  # type: ignore[no-u
     assert model_a.width == 2.0
 
 
+def test_stale_rows_of_a_dropped_case_do_not_break_the_replicate(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """抜いたケースの stale 行（別の ollama_version）で、複製だけ InconsistentRun にならない。"""
+    store = build(tmp_path, DISAGREE)
+    store.append_generation(
+        {
+            "gen_id": "old",
+            "model": "A",
+            "model_digest": "digest-A",
+            "ollama_version": "0.30.0",
+            "case_id": "d2",
+            "seed": 1000,
+            "options_hash": "OLD",
+            "response": "x",
+        }
+    )
+    result = stability(store, DISAGREE_CASES)
+    assert result.dims[0].observed
+
+
 def test_agreeing_cases_do_not_move(tmp_path) -> None:  # type: ignore[no-untyped-def]
     store = build(tmp_path, AGREE)
     result = stability(store, AGREE_CASES)

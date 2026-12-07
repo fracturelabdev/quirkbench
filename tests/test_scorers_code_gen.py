@@ -109,3 +109,12 @@ def test_from_outcome_accepts_cache_rows() -> None:
     """**キャッシュ行からも同じ関数でスコアを作る**（§12.9 の規約 4）。"""
     row = {"verdict": "pass", "returncode": 0}
     assert from_outcome(row, check_source="def check(c):\n    assert 1\n").score == 1.0
+
+
+def test_from_outcome_raises_on_infra_instead_of_scoring_zero() -> None:
+    """基盤失敗は母数外。0 点の ScoreResult にすると「モデルが書けなかった」に化ける。"""
+    from quirkbench.scorers import InfraFailure
+
+    row = {"verdict": "infra", "detail": "子が起動しなかった"}
+    with pytest.raises(InfraFailure, match="子が起動しなかった"):
+        from_outcome(row, check_source="def check(c):\n    assert 1\n")

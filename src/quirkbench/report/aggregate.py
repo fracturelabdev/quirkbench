@@ -13,7 +13,8 @@ import statistics
 from dataclasses import dataclass, field
 from typing import Any
 
-from .. import failures
+from .. import failures, scorers
+from .. import keys as _keys
 from ..cases import Case
 from ..store import RunStore
 
@@ -97,6 +98,14 @@ class Perf:
     load_ms_median: float
 
 
+@dataclass(frozen=True)
+class UnevenCase:
+    """モデル間で件数が揃っていないケース。``n_by_model`` は全モデル分（居なければ 0）。"""
+
+    case_id: str
+    n_by_model: dict[str, int]
+
+
 @dataclass
 class Aggregation:
     run_id: str
@@ -110,6 +119,27 @@ class Aggregation:
     within_model_deviation: dict[str, dict[str, float]] = field(default_factory=dict)
     #: 採る採点行が 1 つも無かった生成。**黙って落とさない**（§14.2）
     unscored: int = 0
+    #: 現行のケース定義と合わない生成（`prompt_hash` / `options_hash` が違う）。
+    #: 集計から除いた件数で、`unscored` には数えない
+    stale: int = 0
+    #: 現行の定義で作った生成が 1 件も無く、stale の生成だけがあるケース（id 順）。
+    #: stale の件数だけなら作り直し後も古い行が残って永久に出るが、こちらは
+    #: **集計に出ていないケース**で、`qb run` で作り直すまで消えない
+    stale_only: list[str] = field(default_factory=list)
+    #: 現行の定義で作った生成が 1 件も無く、stale の生成だけがあるモデル（名前順）。
+    #: 一部のモデルだけ作り直すと、残りは**列ごと消え**、`uneven` にも出ない
+    stale_only_models: list[str] = field(default_factory=list)
+    #: ケース定義に無い生成（ケースを消した・改名した・stability が抜いた）。
+    #: **`unscored` に数えない。** 追記専用の jsonl から消せないので、数えると
+    #: `qb report` が永久に失敗する。集計にも整合検査にも入れず、件数だけ出す
+    undefined: int = 0
+    #: 再開しても成功していない生成失敗の数（完了キーの種類数）。`generation_errors` は
+    #: error 行の総数で、再開で成功した過去の失敗行も含むので、終了コードには使えない。
+    #: 全モデルが同じ数だけ失敗すると `uneven` にも出ないので、別に数える
+    unrecovered_errors: int = 0
+    #: 件数がモデル間で揃っていないケース（ケース名順）。残差は「そのケースに居るモデルだけ」で
+    #: 平均を取るので、件数の差は集計値からは見えない。集計値は変えず、名指しだけする
+    uneven: list[UnevenCase] = field(default_factory=list)
     total_generations: int = 0
     generation_errors: int = 0
     ollama_version: str = ""
@@ -133,6 +163,9 @@ def _pick_scores(
         case = by_id.get(str(gen.get("case_id")))
         if case is None or row.get("check_hash") != case.check_hash:
             continue
+        # 過去に 0 点として書かれた基盤失敗は、採点が無いものとして扱う
+        if scorers.is_infra_score_row(row):
+            continue
         key = str(row["gen_id"])
         current = best.get(key)
         rank = (int(row.get("scorer_version") or 0), str(row.get("ts") or ""))
@@ -142,6 +175,79 @@ def _pick_scores(
         ):
             best[key] = row
     return best, len(generations) - len(best)
+
+
+def is_stale(gen: dict[str, Any], by_id: dict[str, Case]) -> bool:
+    """生成が現行のケース定義で作られたものでないか。
+
+    **ハッシュを持たない行は stale にしない。** 本物の runner は `prompt_hash` /
+    `options_hash` を必ず書くが、CI の手作りデータと既存テストの行は持たない。
+    持たない行まで除くと、それらが全部集計から消える。
+    `by_id` に無いケースも対象外にする。集計・比較・ゲート監査が同じ判定を通す。
+    """
+    case = by_id.get(str(gen.get("case_id")))
+    if case is None:
+        return False
+    for key, current in (("prompt_hash", case.prompt_hash), ("options_hash", case.options_hash)):
+        if key in gen and gen[key] != current:
+            return True
+    return False
+
+
+def _count_unrecovered(
+    raw: list[dict[str, Any]],
+    by_id: dict[str, Case],
+    intended: set[str],
+    digests: dict[str, str],
+) -> int:
+    """error 行のうち、同じ完了キーの成功行が無いものを、キーの種類数で数える。
+
+    キーが作れない行は 1 行 1 件。`by_id` に無いケースと stale な行は数えない
+    （作り直しても現行の結果に影響しない）。
+
+    **成功した生成が 1 件も無いモデルの失敗は、直近の `qb run` が対象にしたモデル
+    （``intended``・`meta.json` の `models`）のときだけ数える。**
+    数えないと、片方のモデルだけ全件失敗した run が、そのモデルを欠いたまま成功になる。
+    一律に数えると、全件失敗したモデルを外して回し直しても失敗行は成功に置き換わらないので、
+    `qb report` が永久に終了コード 1 になる。外したモデルは `meta.json` から消える。
+
+    **置き換え済みの digest での失敗は、現行の digest（``digests``・`meta.json` の値）の
+    同じ組が成功していれば回復とみなす。** 完了キーには digest が入るので、モデルを更新して
+    作り直した成功は旧 digest の失敗と同じキーにならず、そのまま比べると、更新後に全件
+    成功しても永久に終了コード 1 になる。作り直しが済んでいない組は数える。
+    """
+    present = {
+        str(r.get("model"))
+        for r in raw
+        if not r.get("error") and str(r.get("case_id")) in by_id and not is_stale(r, by_id)
+    }
+    succeeded = {
+        _keys.completion_key(parts)
+        for r in raw
+        if not r.get("error") and (parts := _keys.key_parts_from_row(r)) is not None
+    }
+    pending: set[_keys.CompletionKey] = set()
+    unkeyed = 0
+    for r in raw:
+        if not r.get("error") or str(r.get("case_id")) not in by_id:
+            continue
+        if is_stale(r, by_id):
+            continue
+        model = r.get("model")
+        if model is not None and str(model) not in present | intended:
+            continue
+        parts = _keys.key_parts_from_row(r)
+        if parts is None:
+            unkeyed += 1
+            continue
+        # 置き換え済みの digest での失敗は、現行の digest の同じ組で回復を判定する。
+        # digest が違うだけで捨てない — 更新後の実行が途中で止まったとき、
+        # まだ作り直していない組の失敗が消える
+        current = digests.get(str(parts["model"])) or parts["model_digest"]
+        key = _keys.completion_key({**parts, "model_digest": current})
+        if key not in succeeded:
+            pending.add(key)
+    return len(pending) + unkeyed
 
 
 def _check_consistency(generations: dict[str, dict[str, Any]]) -> str:
@@ -204,11 +310,51 @@ def _perf(generations: dict[str, dict[str, Any]], models: list[str]) -> list[Per
 
 
 def aggregate(store: RunStore, cases: list[Case]) -> Aggregation:
-    """1 つの run を集計する。**複数 run を結合しない**（§14.1）。"""
+    """1 つの run を集計する。**複数 run を結合しない**（§14.1）。
+
+    集計に入るのは「``cases`` に定義があり、現行の定義で作られた、成功した生成」だけ。
+    定義に無いケースの行（``undefined``）と stale な行は、整合検査（`_check_consistency`）
+    にも入れない。入れると、消したケースや stability が抜いたケースの古い行
+    （別の ollama_version）だけで、集計ごと `InconsistentRun` になる。
+    """
     by_id = {case.id: case for case in cases}
+    # 直近の `qb run` が対象にしたモデルと、その digest。**利用者が外したモデル・
+    # 置き換えた digest の行は追記専用の jsonl から消せない**ので、それを理由に
+    # 終了コードを 1 にし続けないために使う。meta が無い run（手で作ったデータ）では空
+    meta = store.read_meta()
+    intended = set(meta.get("models") or {})
+    digests = {str(k): str(v) for k, v in (meta.get("model_digests") or {}).items()}
     raw, _ = store.generations()
-    generations = {str(r["gen_id"]): r for r in raw if not r.get("error")}
-    errors = len(raw) - len(generations)
+    ok = {str(r["gen_id"]): r for r in raw if not r.get("error")}
+    errors = len(raw) - len(ok)
+    defined = {k: g for k, g in ok.items() if str(g.get("case_id")) in by_id}
+    undefined = len(ok) - len(defined)
+    # 性能表など生成行を直接読む集計も、この絞り込みの後の行を使う
+    generations = {k: g for k, g in defined.items() if not is_stale(g, by_id)}
+    stale_rows = [g for k, g in defined.items() if k not in generations]
+    stale = len(stale_rows)
+    # 現行の生成が 1 件も無いのに stale 行だけあるケースとモデル。
+    # ケースは cases_table から、モデルは列ごと、黙って消える
+    current_ids = {str(g.get("case_id")) for g in generations.values()}
+    # 古い定義での**失敗行**も「行があった」証拠に数える。失敗行は stale なので
+    # 回復していない失敗に入らず、成功行が無いので表にも出ない。ここで拾わないと消える
+    stale_failed = [
+        r for r in raw if r.get("error") and str(r.get("case_id")) in by_id and is_stale(r, by_id)
+    ]
+    stale_failed_ids = {str(r.get("case_id")) for r in stale_failed}
+    stale_failed_models = {str(r.get("model")) for r in stale_failed}
+    stale_only = sorted(
+        ({str(g.get("case_id")) for g in stale_rows} | stale_failed_ids) - current_ids
+    )
+    current_models = {str(g.get("model")) for g in generations.values()}
+    # ケース側は別のモデルの現行の成功で消えるので、モデル側でも失敗行を数える
+    stale_models = {str(g.get("model")) for g in stale_rows} | stale_failed_models
+    stale_only_models = sorted(
+        m
+        for m in stale_models - current_models
+        # 外したモデルは名指ししない。meta が無ければ区別できないので全部出す
+        if not intended or m in intended
+    )
     version = _check_consistency(generations)
 
     score_rows, _ = store.scores()
@@ -219,6 +365,11 @@ def aggregate(store: RunStore, cases: list[Case]) -> Aggregation:
         run_id=store.run_id,
         models=models,
         unscored=unscored,
+        stale=stale,
+        stale_only=stale_only,
+        stale_only_models=stale_only_models,
+        undefined=undefined,
+        unrecovered_errors=_count_unrecovered(raw, by_id, intended, digests),
         total_generations=len(raw),
         generation_errors=errors,
         ollama_version=version,
@@ -276,6 +427,11 @@ def aggregate(store: RunStore, cases: list[Case]) -> Aggregation:
                 },
             )
         )
+
+    for stat in result.cases:
+        counts = {m: stat.n_by_model.get(m, 0) for m in models}
+        if len(set(counts.values())) > 1:
+            result.uneven.append(UnevenCase(stat.case_id, counts))
 
     # --- 次元単位
     for dim in sorted({c.dim for c in result.cases}):

@@ -573,3 +573,373 @@ def test_a_case_without_a_gate_holds_nothing(tmp_path) -> None:
     store = _with_gate(tmp_path, [("m", "c", 1.0, None), ("n", "c", 0.0, None)])
     agg = aggregate(store, cases_for(["c"]))
     assert agg.cases[0].gate_drop_by_model == {}
+
+
+# ------------------------------------------------- 現行ケース定義と合わない生成（stale）
+
+
+def _write_hashed(tmp_path, rows, cases):
+    """``rows`` は ``(model, case_id, score, extra)``。extra で生成行のハッシュを上書きする。"""
+    by_id = {c.id: c for c in cases}
+    store = RunStore(tmp_path, "r")
+    store.dir.mkdir(parents=True, exist_ok=True)
+    for index, (model, case_id, score, extra) in enumerate(rows):
+        case = by_id[case_id]
+        gen = {
+            "gen_id": f"g{index}",
+            "model": model,
+            "model_digest": f"digest-{model}",
+            "ollama_version": "0.32.13",
+            "case_id": case_id,
+            "seed": index,
+            "eval_count": 10,
+            "eval_duration_ns": 100_000_000,
+            "response": "x",
+            "prompt_hash": case.prompt_hash,
+            "options_hash": case.options_hash,
+        }
+        gen.update(extra)
+        store.append_generation(gen)
+        store.append_score(
+            {
+                "gen_id": f"g{index}",
+                "ts": f"2026-08-25T00:00:{index:02d}+00:00",
+                "scorer_version": 2,
+                "check_hash": case.check_hash,
+                "score": score,
+                "sub_metrics": {},
+                "failure_tags": [],
+                "failure_applicable": [],
+            }
+        )
+    return store
+
+
+@pytest.mark.parametrize("field", ["prompt_hash", "options_hash"])
+def test_generation_with_stale_hash_is_excluded_and_counted(tmp_path, field) -> None:
+    cases = cases_for(["a"])
+    store = _write_hashed(tmp_path, [("m1", "a", 1.0, {}), ("m1", "a", 0.0, {field: "OLD"})], cases)
+    agg = aggregate(store, cases)
+    assert agg.stale == 1
+    assert agg.unscored == 0
+    assert agg.cases[0].by_model["m1"] == 1.0
+    assert agg.cases[0].n_by_model["m1"] == 1
+
+
+def test_generation_without_hash_fields_is_kept(tmp_path) -> None:
+    """手作りデータ（CI・既存テスト）はハッシュを持たない。本物の runner は必ず書く。"""
+    cases = cases_for(["a"])
+    store = build(tmp_path, [("m1", "a", 1, 1.0), ("m1", "a", 2, 0.0)])
+    agg = aggregate(store, cases)
+    assert agg.stale == 0
+    assert agg.cases[0].n_by_model["m1"] == 2
+
+
+def test_perf_ignores_stale_generations(tmp_path) -> None:
+    cases = cases_for(["a"])
+    store = _write_hashed(
+        tmp_path,
+        [("m1", "a", 1.0, {}), ("m1", "a", 0.0, {"prompt_hash": "OLD", "eval_count": 1000})],
+        cases,
+    )
+    agg = aggregate(store, cases)
+    assert agg.perf[0].tokens_per_second == pytest.approx(10 / 0.1)
+
+
+def test_rows_of_cases_outside_the_subset_are_not_stale(tmp_path) -> None:
+    """stability はケースの部分集合で呼ぶ。`by_id` に無いケースは stale に数えない。"""
+    cases = cases_for(["a", "b"])
+    store = _write_hashed(
+        tmp_path, [("m1", "a", 1.0, {}), ("m1", "b", 1.0, {"prompt_hash": "X"})], cases
+    )
+    agg = aggregate(store, cases[:1])
+    assert agg.stale == 0
+
+
+def test_stale_only_names_cases_without_a_current_generation(tmp_path) -> None:
+    """stale と現行が揃うケースは入れない。stale 行だけのケースを id 順で入れる。"""
+    cases = cases_for(["a", "b", "c"])
+    store = _write_hashed(
+        tmp_path,
+        [
+            ("m1", "a", 1.0, {}),
+            ("m1", "a", 0.0, {"prompt_hash": "OLD"}),
+            ("m1", "c", 1.0, {"options_hash": "OLD"}),
+            ("m1", "b", 1.0, {"prompt_hash": "OLD"}),
+        ],
+        cases,
+    )
+    agg = aggregate(store, cases)
+    assert agg.stale == 3
+    assert agg.stale_only == ["b", "c"]
+
+
+def test_stale_only_names_a_case_whose_only_rows_are_stale_failures(tmp_path) -> None:
+    """古い定義での失敗行しか無いケースも名指しする。
+
+    失敗行は stale なので「回復していない失敗」に数えず、成功行が無いので表にも出ない。
+    ここで拾わないと、プロンプトを変えたケースがどこにも現れずに消える。
+    現行の成功があるケースと、定義に無いケースは入れない。
+    """
+    cases = cases_for(["a", "b"])
+    store = _write_hashed(tmp_path, [("m1", "a", 1.0, {})], cases)
+    store.append_generation(_error_row("e-b", cases[1], prompt_hash="OLD"))
+    store.append_generation(_error_row("e-a", cases[0], prompt_hash="OLD"))
+    store.append_generation({**_error_row("e-x", cases[1], prompt_hash="OLD"), "case_id": "gone"})
+    agg = aggregate(store, cases)
+    assert agg.stale_only == ["b"]
+    assert agg.unrecovered_errors == 0
+
+
+def test_stale_only_models_names_a_model_whose_only_rows_are_stale_failures(tmp_path) -> None:
+    """古い定義での失敗行しか無いモデルも名指しする（ケース側と同じ理由）。
+
+    ケース側は、別のモデルの現行の成功があると消える。モデル側で拾わないと列ごと消える。
+    直近の実行が対象から外したモデルは名指ししない。
+    """
+    cases = cases_for(["a"])
+    store = _write_hashed(tmp_path, [("m1", "a", 1.0, {})], cases)
+    store.append_generation(_error_row("e1", cases[0], model="m1", prompt_hash="OLD"))
+    store.append_generation(_error_row("e2", cases[0], model="m2", prompt_hash="OLD"))
+    store.append_generation({**_error_row("e3", cases[0], model="m3"), "case_id": "gone"})
+    agg = aggregate(store, cases)
+    assert agg.stale_only == []
+    assert agg.stale_only_models == ["m2"]
+    store.write_meta({"models": {"m1": {}}})
+    assert aggregate(store, cases).stale_only_models == []
+
+
+def test_stale_only_is_counted_within_the_given_cases(tmp_path) -> None:
+    cases = cases_for(["a", "b"])
+    store = _write_hashed(
+        tmp_path, [("m1", "a", 1.0, {}), ("m1", "b", 1.0, {"prompt_hash": "OLD"})], cases
+    )
+    assert aggregate(store, cases[:1]).stale_only == []
+
+
+def test_rows_of_undefined_cases_are_set_aside_not_unscored(tmp_path) -> None:
+    """定義に無いケースの行は、未採点にも整合検査にも入れず、別に数える。
+
+    ケースを消したり改名したりした run では、その行は追記専用の jsonl から消えない。
+    未採点に数えると `qb report` が永久に失敗し、整合検査に入れると、消したケースの
+    古い行（別の ollama_version）だけで集計ごと止まる。stability の部分集合も同じ形になる。
+    """
+    cases = cases_for(["a", "b"])
+    store = _write_hashed(
+        tmp_path,
+        [
+            ("m1", "a", 1.0, {}),
+            ("m1", "b", 1.0, {}),
+            ("m2", "b", 0.0, {"options_hash": "OLD", "ollama_version": "0.30.0"}),
+        ],
+        cases,
+    )
+    full = aggregate(store, cases)
+    assert (full.stale, full.undefined) == (1, 0)
+    subset = aggregate(store, cases[:1])
+    assert subset.models == ["m1"]
+    assert (subset.undefined, subset.unscored, subset.stale) == (2, 0, 0)
+
+
+def test_models_with_only_stale_rows_are_named(tmp_path) -> None:
+    """一部のモデルだけ作り直すと、残りのモデルは列ごと消える。件数の不揃いにも出ない。"""
+    cases = cases_for(["a"])
+    store = _write_hashed(
+        tmp_path,
+        [("m1", "a", 1.0, {}), ("m2", "a", 0.0, {"prompt_hash": "OLD"})],
+        cases,
+    )
+    agg = aggregate(store, cases)
+    assert agg.models == ["m1"]
+    assert agg.uneven == []
+    assert agg.stale_only == []
+    assert agg.stale_only_models == ["m2"]
+    # 直近の `qb run` が m2 を対象から外していれば、名指ししない（外したモデルで永久に失敗しない）
+    store.write_meta({"models": {"m1": {}}})
+    assert aggregate(store, cases).stale_only_models == []
+    store.write_meta({"models": {"m1": {}, "m2": {}}})
+    assert aggregate(store, cases).stale_only_models == ["m2"]
+
+
+def test_unrecovered_errors_skip_failures_of_a_replaced_digest(tmp_path) -> None:
+    """モデルを更新して作り直した組は、旧 digest での失敗を数えない（完了キーに digest が入る）。
+
+    **作り直しが済んでいない組の失敗は数える。** digest が違うだけで捨てると、更新後の
+    実行が途中で止まったとき、まだ生成していない分の失敗が消えて終了コード 0 になる。
+    """
+    cases = cases_for(["a"])
+    case = cases[0]
+    store = _write_hashed(tmp_path, [("m1", "a", 1.0, {"seed": 1, "attempt": 0})], cases)
+    store.append_generation(_error_row("old", case, seed=1, model_digest="digest-before-update"))
+    assert aggregate(store, cases).unrecovered_errors == 1
+    store.write_meta({"models": {"m1": {}}, "model_digests": {"m1": "digest-m1"}})
+    assert aggregate(store, cases).unrecovered_errors == 0
+    # 現在の digest での失敗は数える
+    store.append_generation(_error_row("now", case, seed=2))
+    assert aggregate(store, cases).unrecovered_errors == 1
+    # 同じ組の旧 digest での失敗が重なっても 1 件
+    store.append_generation(_error_row("old2", case, seed=2, model_digest="digest-before-update"))
+    assert aggregate(store, cases).unrecovered_errors == 1
+    # 現行の digest でまだ成功していない組の、旧 digest での失敗は数える
+    store.append_generation(_error_row("old3", case, seed=3, model_digest="digest-before-update"))
+    assert aggregate(store, cases).unrecovered_errors == 2
+
+
+# ------------------------------------------------- 回復していない生成失敗
+
+
+def _error_row(gen_id, case, model="m1", seed=0, **extra):
+    return {
+        "gen_id": gen_id,
+        "model": model,
+        "model_digest": f"digest-{model}",
+        "case_id": case.id,
+        "prompt_hash": case.prompt_hash,
+        "options_hash": case.options_hash,
+        "seed": seed,
+        "attempt": 0,
+        "error": "timeout",
+        **extra,
+    }
+
+
+def test_unrecovered_errors_count_keys_without_a_success(tmp_path) -> None:
+    cases = cases_for(["a"])
+    case = cases[0]
+    store = _write_hashed(tmp_path, [("m1", "a", 1.0, {"seed": 1, "attempt": 0})], cases)
+    # seed 1 は同じキーの成功行がある。seed 2 は 2 回失敗しても 1 件
+    store.append_generation(_error_row("e1", case, seed=1))
+    store.append_generation(_error_row("e2", case, seed=2))
+    store.append_generation(_error_row("e2b", case, seed=2))
+    agg = aggregate(store, cases)
+    assert agg.generation_errors == 3
+    assert agg.unrecovered_errors == 1
+
+
+def test_unrecovered_errors_skip_models_with_no_success_at_all(tmp_path) -> None:
+    """全件失敗して外したモデルの失敗行で、report を永久に失敗にしない。
+
+    成功した生成が 1 件も無いモデルはレポートに出ない。その失敗行は、モデルを外して
+    回し直しても成功に置き換わらないので、数えると抜け道が無くなる。
+    成功が 1 件でもあるモデルの失敗は数える（全モデルが同じ数だけ失敗した穴を塞ぐ側）。
+    """
+    cases = cases_for(["a"])
+    case = cases[0]
+    store = _write_hashed(
+        tmp_path,
+        [("m1", "a", 1.0, {"seed": 1, "attempt": 0}), ("m2", "a", 1.0, {"seed": 1, "attempt": 0})],
+        cases,
+    )
+    store.append_generation(_error_row("gone", case, model="m3", seed=1))
+    store.append_generation(_error_row("kept", case, model="m2", seed=2))
+    agg = aggregate(store, cases)
+    assert agg.models == ["m1", "m2"]
+    assert agg.unrecovered_errors == 1
+
+
+def test_unrecovered_errors_count_a_model_the_last_run_still_targets(tmp_path) -> None:
+    """直近の `qb run` が対象にしたモデルが全件失敗したら、数える。
+
+    数えないと、片方のモデルだけ全件失敗した run が、そのモデルを欠いたまま成功になる。
+    利用者がモデルを外して回し直せば `meta.json` の `models` から消えるので、数えなくなる。
+    """
+    cases = cases_for(["a"])
+    case = cases[0]
+    store = _write_hashed(tmp_path, [("m1", "a", 1.0, {"seed": 1, "attempt": 0})], cases)
+    store.append_generation(_error_row("dead", case, model="m3", seed=1))
+    assert aggregate(store, cases).unrecovered_errors == 0
+    store.write_meta({"models": {"m1": {}, "m3": {}}})
+    assert aggregate(store, cases).unrecovered_errors == 1
+    store.write_meta({"models": {"m1": {}}})
+    assert aggregate(store, cases).unrecovered_errors == 0
+
+
+def test_is_stale_leaves_rows_of_undefined_cases_alone() -> None:
+    """定義に無いケースは判定の対象外（比べる相手が無い）。呼び出し側が先に絞っていても契約は保つ。"""
+    from quirkbench.report.aggregate import is_stale
+
+    assert is_stale({"case_id": "gone", "prompt_hash": "OLD"}, {}) is False
+
+
+def test_unrecovered_errors_skip_stale_and_unknown_cases(tmp_path) -> None:
+    cases = cases_for(["a", "b"])
+    store = _write_hashed(tmp_path, [("m1", "a", 1.0, {})], cases)
+    store.append_generation(_error_row("e1", cases[0], prompt_hash="OLD"))
+    store.append_generation(_error_row("e2", cases[1]))
+    assert aggregate(store, cases[:1]).unrecovered_errors == 0
+    assert aggregate(store, cases).unrecovered_errors == 1
+
+
+def test_unrecovered_errors_count_rows_without_a_key_one_by_one(tmp_path) -> None:
+    cases = cases_for(["a"])
+    store = _write_hashed(tmp_path, [("m1", "a", 1.0, {})], cases)
+    for gen_id in ("e1", "e2"):
+        store.append_generation({"gen_id": gen_id, "case_id": "a", "error": "x"})
+    assert aggregate(store, cases).unrecovered_errors == 2
+
+
+# ------------------------------------------------- 過去の基盤失敗の 0 点行
+
+
+def test_old_infra_score_rows_are_unscored_not_zero(tmp_path) -> None:
+    """修正前に 0 点の行として書かれた基盤失敗は、スコアに入れず未採点に数える。"""
+    cases = cases_for(["a"])
+    store = _write_hashed(tmp_path, [("m1", "a", 1.0, {})], cases)
+    store.append_generation(
+        {
+            "gen_id": "gx",
+            "model": "m2",
+            "model_digest": "digest-m2",
+            "ollama_version": "0.32.13",
+            "case_id": "a",
+            "seed": 1,
+            "prompt_hash": cases[0].prompt_hash,
+            "options_hash": cases[0].options_hash,
+            "response": "x",
+        }
+    )
+    store.append_score(
+        {
+            "gen_id": "gx",
+            "ts": "2026-08-26T00:00:00+00:00",
+            "scorer_version": 9,
+            "check_hash": cases[0].check_hash,
+            "score": 0.0,
+            "sub_metrics": {"verdict": "infra"},
+        }
+    )
+    agg = aggregate(store, cases)
+    assert agg.unscored == 1
+    assert agg.cases[0].by_model == {"m1": 1.0}
+
+
+# ------------------------------------------------- モデル間で件数が揃わないケース
+
+
+def test_uneven_names_cases_where_counts_differ(tmp_path) -> None:
+    """片方が 1 件少ない・片方が丸ごと居ない・揃っている、の 3 通り。集計値は変えない。"""
+    store = build(
+        tmp_path,
+        [
+            # a: m1 が 2 件、m2 が 1 件
+            ("m1", "a", 1, 1.0),
+            ("m1", "a", 2, 0.0),
+            ("m2", "a", 1, 0.5),
+            # b: m1 だけ
+            ("m1", "b", 1, 1.0),
+            # c: 揃っている
+            ("m1", "c", 1, 1.0),
+            ("m2", "c", 1, 0.0),
+        ],
+    )
+    agg = aggregate(store, cases_for(["a", "b", "c"]))
+    got = {u.case_id: u.n_by_model for u in agg.uneven}
+    assert got == {"a": {"m1": 2, "m2": 1}, "b": {"m1": 1, "m2": 0}}
+    assert [u.case_id for u in agg.uneven] == ["a", "b"]
+    by_case = {c.case_id: c for c in agg.cases}
+    assert by_case["a"].by_model == {"m1": 0.5, "m2": 0.5}
+
+
+def test_uneven_is_empty_when_counts_match(tmp_path) -> None:
+    store = build(tmp_path, [("m1", "a", 1, 1.0), ("m2", "a", 1, 0.0)])
+    assert aggregate(store, cases_for(["a"])).uneven == []

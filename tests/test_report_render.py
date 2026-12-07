@@ -93,6 +93,74 @@ def test_trusted_z_has_no_mark(tmp_path) -> None:
     assert f"σ{UNTRUSTED_MARK}" not in text
 
 
+def test_uneven_section_lists_cases_in_name_order(tmp_path) -> None:
+    store = build(
+        tmp_path,
+        [
+            ("b-model", "z", 0, 1.0),
+            ("a-model", "z", 0, 0.0),
+            ("a-model", "z", 1, 0.0),
+            ("a-model", "y", 0, 1.0),
+            ("b-model", "y", 0, 0.0),
+            ("a-model", "x", 0, 1.0),
+        ],
+    )
+    text = render_profile(aggregate(store, [case_of("x"), case_of("y"), case_of("z")]))
+    assert "## モデル間で件数が揃っていないケース" in text
+    assert "件数は採点済みの生成の件数（0 は 1 件も無い）" in text
+    assert "欠けたモデルはその分だけ有利・不利に見えうる" in text
+    section = text.split("## モデル間で件数が揃っていないケース")[1]
+    assert section.index("`x`") < section.index("`z`")
+    assert "`y`" not in section
+
+
+def test_uneven_section_is_omitted_when_counts_match(tmp_path) -> None:
+    store = build(tmp_path, [("a", "c", 0, 0.0), ("b", "c", 0, 1.0)])
+    text = render_profile(aggregate(store, [case_of("c")]))
+    assert "件数が揃っていない" not in text
+
+
+def test_stale_generations_are_stated_at_the_top(tmp_path) -> None:
+    store = build(tmp_path, [("a", "c", 0, 0.0), ("b", "c", 0, 1.0)])
+    store.append_generation(
+        {
+            "gen_id": "gx",
+            "model": "a",
+            "model_digest": "d",
+            "ollama_version": "0.32.13",
+            "case_id": "c",
+            "prompt_hash": "OLD",
+            "response": "x",
+        }
+    )
+    text = render_profile(aggregate(store, [case_of("c")]))
+    assert "現行のケース定義と合わない生成（プロンプトか options が変わった）: **1** 件" in text
+    assert "現行の定義で作った生成が 1 件も無いケース" not in text
+
+
+def test_stale_only_cases_are_named_at_the_top(tmp_path) -> None:
+    """現行の生成が 1 件も無いケースは集計表から消える。冒頭で名指しする。"""
+    store = build(tmp_path, [("a", "c", 0, 0.0), ("b", "c", 0, 1.0)])
+    for gen_id in ("gx", "gy"):
+        store.append_generation(
+            {
+                "gen_id": gen_id,
+                "model": "a",
+                "model_digest": "d",
+                "ollama_version": "0.32.13",
+                "case_id": "old-" + gen_id,
+                "prompt_hash": "OLD",
+                "response": "x",
+            }
+        )
+    cases = [case_of("c"), case_of("old-gx"), case_of("old-gy")]
+    text = render_profile(aggregate(store, cases))
+    assert (
+        "うち、現行の定義で作った生成が 1 件も無いケース: `old-gx`, `old-gy`（集計に出ていない）"
+        in text
+    )
+
+
 def test_unmeasurable_dimension_says_so(tmp_path) -> None:
     """**「差が無い」ではなく「測れていない」**と書く（§14.4）。"""
     store = build(tmp_path, [("a", "c", 0, 1.0), ("b", "c", 0, 1.0)])
@@ -188,6 +256,44 @@ def test_secondary_metric_is_labelled_untrustworthy(tmp_path) -> None:
 # ------------------------------------------------------------ 比較ビュー
 
 
+def _add_stale(store, case_id, *, seed, response):
+    store.append_generation(
+        {
+            "gen_id": f"stale-{case_id}-{seed}",
+            "model": "a",
+            "model_digest": "d",
+            "ollama_version": "0.32.13",
+            "case_id": case_id,
+            "seed": seed,
+            "prompt_hash": "OLD",
+            "response": response,
+        }
+    )
+
+
+def test_compare_does_not_show_responses_to_an_old_prompt(tmp_path) -> None:
+    store = build(tmp_path, [("a", "c", 5, 1.0)], responses={("a", "c"): "現行の応答"})
+    _add_stale(store, "c", seed=5, response="旧プロンプトへの応答")
+    text = render_compare(store, [case_of("c")], seed=5)
+    assert "現行の応答" in text
+    assert "旧プロンプトへの応答" not in text
+    assert "旧プロンプトへの応答" not in render_compare(
+        store, [case_of("c")], seed=None, all_seeds=True
+    )
+
+
+def test_pick_seed_ignores_seeds_only_stale_rows_have(tmp_path) -> None:
+    store = build(tmp_path, [("a", "c", 7, 1.0)])
+    _add_stale(store, "c", seed=1, response="x")
+    assert pick_seed(store, [case_of("c")]) == 7
+
+
+def test_pick_seed_ignores_rows_of_undefined_cases(tmp_path) -> None:
+    """表示側は定義に無いケースの行を出さない。seed だけそこから選ぶと、比較ビューが空になる。"""
+    store = build(tmp_path, [("a", "c", 7, 1.0), ("a", "gone", 1, 1.0)])
+    assert pick_seed(store, [case_of("c")]) == 7
+
+
 def test_compare_uses_the_lowest_seed(tmp_path) -> None:
     """**選択が結論を作らないようにする**（§14.10）。"""
     store = build(
@@ -195,7 +301,7 @@ def test_compare_uses_the_lowest_seed(tmp_path) -> None:
         [("a", "c", 7, 0.0), ("a", "c", 3, 1.0)],
         responses={("a", "c"): "共通本文"},
     )
-    assert pick_seed(store) == 3
+    assert pick_seed(store, [case_of("c")]) == 3
     text = render_compare(store, [case_of("c")], seed=3)
     assert "seed = 3" in text
     # **見出しだけを見ない。** 絞り込みが効いていないと 2 件とも出るが、

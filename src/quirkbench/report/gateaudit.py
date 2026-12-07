@@ -27,6 +27,7 @@ from ..embed import Embedder, cosine
 from ..parse import parse
 from ..scorers.ideate import OFFTOPIC_THRESHOLD, morph_reject
 from ..store import RunStore
+from .aggregate import is_stale
 
 #: 運用点。**正例の誤除外をここまでに抑えた位置で、対照の見逃し率を読む。**
 #:
@@ -140,7 +141,8 @@ def gate_audit(store: RunStore, cases: list[Case], embedder: Embedder) -> GateAu
     items: dict[str, list[str]] = {c.id: [] for c in gated}
     for row in rows:
         case = by_id.get(str(row.get("case_id", "")))
-        if case is None or row.get("error"):
+        # 旧応答の案を AUC の材料に入れない
+        if case is None or row.get("error") or is_stale(row, by_id):
             continue
         for item in parse(str(row.get("response", "")), case.failure).items:
             # **採点器と同じ第 1 段を通す**（§19.7）。ここで別の判定を持つと、

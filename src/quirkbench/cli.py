@@ -231,7 +231,23 @@ def _cmd_score(args: argparse.Namespace) -> int:
         print(f"  未実装の score.kind {kind!r}: {count} 件を採点していない")
     for case_id, count in sorted(summary.missing_cases.items()):
         print(f"  ケース定義が見つからない {case_id!r}: {count} 件を採点していない")
-    return 0
+    if summary.infra:
+        print(
+            f"  基盤失敗で採点していない: {summary.infra} 件。"
+            "原因を取り除いて qb score を回し直すと再採点される"
+        )
+        for reason, count in sorted(summary.infra_details.items()):
+            print(f"    {reason or '理由なし'}: {count} 件")
+    # 部分的な結果を成功として返さない。
+    # - 基盤失敗と未実装 kind は、採点されていない行が残っている
+    # - `generation_errors` は入れない。`qb run` が既に 1 を返すうえ、再開で成功した生成の
+    #   過去の失敗行も数えるので、入れると一度失敗した run が永久に 1 になる
+    # - `missing_cases` も入れない（上で件数は出す）。ケースを消した・改名した run では
+    #   その行は追記専用の jsonl から消えず、採点をやり直しても永久に 1 になる。
+    #   `--dims` / `--ids` で絞ったときは対象外の生成が必ずここに入る。
+    #   `qb report` が定義に無い生成（`undefined`）を警告に留めるのと揃える
+    incomplete = bool(summary.infra or summary.unsupported)
+    return 1 if incomplete else 0
 
 
 def _cmd_report(args: argparse.Namespace) -> int:
@@ -250,7 +266,7 @@ def _cmd_report(args: argparse.Namespace) -> int:
     out_dir = args.out / args.run
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "report.md").write_text(render_profile.render(agg), encoding="utf-8")
-    seed = render_compare.pick_seed(store)
+    seed = render_compare.pick_seed(store, cases)
     (out_dir / "compare.md").write_text(
         render_compare.render(store, cases, seed=seed, all_seeds=args.all_seeds),
         encoding="utf-8",
@@ -273,7 +289,50 @@ def _cmd_report(args: argparse.Namespace) -> int:
             print(f"  {dim.dim}: 識別力のあるケースが 0 件なので z を出していない")
         elif not dim.z_is_trusted:
             print(f"  {dim.dim}: 識別力のあるケースが {dim.discriminating_cases} 件。z は要注意")
-    return 0
+    # stale・stale_only・uneven は集計値からは見えないので、標準エラーにも出す
+    if agg.stale:
+        print(
+            f"  警告: 現行のケース定義と合わない生成が {agg.stale} 件。集計から除いた",
+            file=sys.stderr,
+        )
+    if agg.unrecovered_errors:
+        print(
+            f"  警告: 再開しても成功していない生成失敗が {agg.unrecovered_errors} 件。"
+            "qb run を回し直すこと",
+            file=sys.stderr,
+        )
+    for case_id in agg.stale_only:
+        print(
+            f"  警告: 現行のケース定義で作った生成が 1 件も無いケース {case_id}。"
+            "qb run で作り直すこと",
+            file=sys.stderr,
+        )
+    for model in agg.stale_only_models:
+        print(
+            f"  警告: 現行のケース定義で作った生成が 1 件も無いモデル {model}。"
+            "qb run で作り直すこと",
+            file=sys.stderr,
+        )
+    if agg.undefined:
+        # 終了コードには入れない。消したケースの行は追記専用の jsonl から消せない
+        print(
+            f"  警告: ケース定義に無い生成が {agg.undefined} 件。集計から除いた",
+            file=sys.stderr,
+        )
+    for item in agg.uneven:
+        counts = ", ".join(f"{m}={n}" for m, n in sorted(item.n_by_model.items()))
+        print(
+            f"  警告: モデル間で件数が揃っていないケース {item.case_id}: {counts}", file=sys.stderr
+        )
+    # report.md と compare.md は書いたうえで、部分的な結果は成功として返さない
+    incomplete = (
+        agg.unscored
+        or agg.stale_only
+        or agg.stale_only_models
+        or agg.uneven
+        or agg.unrecovered_errors
+    )
+    return 1 if incomplete else 0
 
 
 def _cmd_stability(args: argparse.Namespace) -> int:

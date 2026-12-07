@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from quirkbench.cases import parse_case
-from quirkbench.ollama import ModelInfo, OllamaError
+from quirkbench.ollama import ModelInfo, OllamaError, PromptTooLong
 from quirkbench.runner import ContextOverflow, DigestDrift, run
 from quirkbench.store import RunStore
 
@@ -183,3 +183,20 @@ def test_a_failed_generation_does_not_trigger_the_check(tmp_path: Path):
 
     progress = _run(tmp_path, Broken(), repeats=1)
     assert progress.failed == 1
+
+
+def test_prompt_too_long_becomes_context_overflow_without_a_row(tmp_path: Path):
+    """サーバが拒否したら生成失敗の行として残して先へ進まず、run を止める。"""
+
+    class Rejecting(FakeOllama):
+        def generate(self, model, prompt, options):
+            raise PromptTooLong("exceeds the available context size")
+
+    with pytest.raises(ContextOverflow, match="exceeds the available context size"):
+        _run(tmp_path, Rejecting(), repeats=1)
+    store = RunStore(tmp_path, "r")
+    with store:
+        assert store.completed_keys()[0] == set()
+    assert not any(
+        p.read_text().strip() for p in tmp_path.rglob("generations.jsonl") if p.is_file()
+    )

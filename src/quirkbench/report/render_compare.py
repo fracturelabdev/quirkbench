@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from ..cases import Case
 from ..store import RunStore
+from .aggregate import is_stale
 
 #: 1 応答あたりの上限。`longctx` は数十 KB になりうるので、比較ビューが読めなくなる
 MAX_CHARS = 4000
@@ -35,7 +36,12 @@ def _fence(text: str) -> str:
 def render(store: RunStore, cases: list[Case], *, seed: int | None, all_seeds: bool = False) -> str:
     by_id = {case.id: case for case in cases}
     rows, _ = store.generations()
-    rows = [r for r in rows if not r.get("error") and str(r.get("case_id")) in by_id]
+    # stale（旧プロンプトへの応答）を現行のプロンプトの下に並べない
+    rows = [
+        r
+        for r in rows
+        if not r.get("error") and str(r.get("case_id")) in by_id and not is_stale(r, by_id)
+    ]
     if not all_seeds and seed is not None:
         # **`r.get("seed") or -1` と書かない。** seed 0 は偽値なので -1 に化け、
         # **seed 0 の run だけ比較ビューが空になる**（既定の base-seed が 1000 なので
@@ -84,8 +90,17 @@ def render(store: RunStore, cases: list[Case], *, seed: int | None, all_seeds: b
     return "\n".join(out) + "\n"
 
 
-def pick_seed(store: RunStore) -> int | None:
-    """比較に使う seed。**最小の seed**（§14.10）。"""
+def pick_seed(store: RunStore, cases: list[Case]) -> int | None:
+    """比較に使う seed。**最小の seed**（§14.10）。stale 行の seed は選ばない。"""
+    by_id = {case.id: case for case in cases}
     rows, _ = store.generations()
-    seeds = [int(s) for r in rows if not r.get("error") and (s := r.get("seed")) is not None]
+    seeds = [
+        int(s)
+        for r in rows
+        if not r.get("error")
+        # 表示側（`render`）と同じ条件。定義に無いケースの seed を選ぶと比較ビューが空になる
+        and str(r.get("case_id")) in by_id
+        and not is_stale(r, by_id)
+        and (s := r.get("seed")) is not None
+    ]
     return min(seeds) if seeds else None

@@ -60,11 +60,26 @@ def render(agg: Aggregation) -> str:
         "",
         f"- モデル **{len(agg.models)}** 本 / 生成 **{agg.total_generations}** 件"
         f"（失敗 {agg.generation_errors}）/ ollama `{agg.ollama_version}`",
+        f"- 再開しても成功していない生成失敗: **{agg.unrecovered_errors}** 件",
         f"- 採点行が見つからなかった生成: **{agg.unscored}** 件",
-        "",
+        "- 現行のケース定義と合わない生成（プロンプトか options が変わった）: "
+        f"**{agg.stale}** 件。集計から除いた",
     ]
+    if agg.stale_only:
+        listed = ", ".join(f"`{c}`" for c in agg.stale_only)
+        out.append(
+            f"  - うち、現行の定義で作った生成が 1 件も無いケース: {listed}（集計に出ていない）"
+        )
+    if agg.stale_only_models:
+        listed = ", ".join(f"`{m}`" for m in agg.stale_only_models)
+        out.append(
+            f"  - うち、現行の定義で作った生成が 1 件も無いモデル: {listed}（集計に出ていない）"
+        )
+    out.append(f"- ケース定義に無い生成: **{agg.undefined}** 件。集計から除いた")
+    out.append("")
     out += _profile_table(agg, names)
     out += _cases_table(agg, names)
+    out += _uneven_table(agg, names)
     out += _gate_table(agg, names)
     out += _floor_table(agg, names)
     out += _ja_penalty_table(agg, names)
@@ -186,6 +201,31 @@ def _gate_table(agg: Aggregation, names: dict[str, str]) -> list[str]:
             value = case.gate_drop_by_model.get(model)
             cells.append(NA if value is None else f"{value:.3f}")
         out.append(_row([f"`{case.case_id}`", *cells]))
+    out.append("")
+    return out
+
+
+def _uneven_table(agg: Aggregation, names: dict[str, str]) -> list[str]:
+    """モデル間で件数が揃っていないケース。該当が無ければ節ごと出さない。
+
+    行はケース名順・列はモデル名の辞書順（`agg.models` は整列済み）。
+    **件数や値で並べ替えない** — 順位表に見える並べ方を避ける。
+    """
+    if not agg.uneven:
+        return []
+    out = [
+        "## モデル間で件数が揃っていないケース",
+        "",
+        "残差はそのケースに居るモデルだけで平均を取るので、"
+        "欠けたモデルはその分だけ有利・不利に見えうる。"
+        "件数は採点済みの生成の件数（0 は 1 件も無い）。",
+        "",
+    ]
+    out += _header(["ケース", *[f"`{names[m]}`" for m in agg.models]])
+    for item in sorted(agg.uneven, key=lambda u: u.case_id):
+        out.append(
+            _row([f"`{item.case_id}`", *[str(item.n_by_model.get(m, 0)) for m in agg.models]])
+        )
     out.append("")
     return out
 
