@@ -183,10 +183,10 @@ footer{padding-block:clamp(2.4rem,5vw,4rem) clamp(2rem,4vw,3rem);color:var(--ink
 
   <!-- ============ 見つかったこと ============ -->
   <section class="band">
-    <div class="sec-head"><span class="sec-num">01</span><h2>見つかったこと — 日本語で JSON を頼むと、キー名まで訳される</h2></div>
+    <div class="sec-head"><span class="sec-num">01</span><h2>見つかったこと — 日本語で JSON を頼むと、キー名も日本語になる</h2></div>
 
     <div class="prose">
-      <p><code>name</code> / <code>age</code> / <code>occupation</code> をキーに持つ JSON を<strong>日本語で</strong>頼んだとき、<strong>6 モデル中 5 モデルがキー名を日本語に訳しました。</strong>値は正しく、<strong>訳してはいけない識別子まで訳しています。</strong></p>
+      <p>「名前・年齢・職業を抜き出して JSON で」と<strong>日本語で</strong>頼むと、<strong>6 モデル中 5 モデルがキー名を日本語にしました。</strong>プロンプトはキー名を指定していません。</p>
     </div>
 
     <figure>
@@ -252,7 +252,7 @@ footer{padding-block:clamp(2.4rem,5vw,4rem) clamp(2rem,4vw,3rem);color:var(--ink
     </figure>
 
     <div class="prose" style="margin-top:2rem">
-      <p><strong>これは「日本語が苦手」ではありません。</strong><code>qwen2.5:7b</code> を例に取ると、<strong>同じ課題の英語版は 5 本すべて正解</strong>で、コード生成の日英差はありませんでした。壊れているのは日本語そのものではなく、<strong>日本語 × 形式制約</strong>の組み合わせです。</p>
+      <p><strong>これは「日本語が苦手」ではありません。</strong><code>qwen2.5:7b</code> は<strong>英語版では 5 本とも正解</strong>でした。キー名を英語で指定した別の課題では、JSON を返した 5 モデルはどれも訳していませんが、課題が違うので指定の効果とは言えません。</p>
       <p>そして<strong>量子化を替えても動きませんでした。</strong><code>llama3.2:1b</code> を <code>Q8_0</code> から <code>Q4_K_M</code> に差し替えて測り直しても、6 モデルの内訳は同じままでした。</p>
     </div>
   </section>
@@ -388,8 +388,8 @@ footer{padding-block:clamp(2.4rem,5vw,4rem) clamp(2rem,4vw,3rem);color:var(--ink
     <figure>
       <div class="fig-frame">
         <svg viewBox="0 0 640 210" role="img" aria-labelledby="fig3-t fig3-d">
-          <title id="fig3-t">脱線ゲートの順序が逆転している</title>
-          <desc id="fig3-d">お題との埋め込み類似度で足切りしているが、屑の案がまともな店名より高い値を取っており、閾値をどこに置いても分離できない。</desc>
+          <title id="fig3-t">屑の案がまともな店名より高い類似度になった 1 組の例</title>
+          <desc id="fig3-d">お題との埋め込み類似度で足切りしているが、この 1 組では屑の案がまともな店名より高い値を取った。命名課題では分離が弱い。</desc>
           <style>
             .f3-v{font:500 11px "JetBrains Mono",monospace;fill:#4a4f54}
             .f3-i{font:400 12px -apple-system,sans-serif;fill:#1a1d1f}
@@ -428,10 +428,10 @@ footer{padding-block:clamp(2.4rem,5vw,4rem) clamp(2rem,4vw,3rem);color:var(--ink
           <text class="f3-v" x="432" y="66" fill="#8a4b2a">0.3234</text>
 
           <line x1="0" y1="182" x2="640" y2="182" stroke="#dcd8ce"/>
-          <text class="f3-note" x="0" y="200">屑がまともな店名より高い。順序が逆転しているので、閾値をどこに置いても分離できません。</text>
+          <text class="f3-note" x="0" y="200">以前の測定で見た 1 組です。屑がまともな店名より高い値でした。命名課題で分離が弱いことの例です。</text>
         </svg>
       </div>
-      <figcaption>原因は<b>短い固有名詞の埋め込みが不安定</b>で、類似度が意味ではなく文長と形式に引きずられること。この足切りは <code>ideate</code> のスコアを動かし、あるモデルの順位を 2 つ変えています（推定の下限）。<b>直っていませんが、どれだけ効いているかは <code>qb gate-audit</code> が測ります。</b></figcaption>
+      <figcaption>原因は<b>短い固有名詞の埋め込みが不安定</b>で、類似度が意味ではなく文長と形式に引きずられることだと推定しています。この足切りは <code>ideate</code> のスコアを動かし、あるモデルの順位を 2 つ変えていました（以前の測定での推定の下限）。<b>直っていませんが、どれだけ効いているかは <code>qb gate-audit</code> が測ります。</b></figcaption>
     </figure>
 
     <figure>
