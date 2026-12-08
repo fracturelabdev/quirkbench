@@ -223,7 +223,7 @@ def test_numeric_handles_negative_numbers() -> None:
 
 
 def test_find_numbers_returns_every_run() -> None:
-    assert find_numbers("a1 b2.5 c-3") == [1.0, 2.5, -3.0]
+    assert find_numbers("a1 b2.5 c -3") == [1.0, 2.5, -3.0]
 
 
 @pytest.mark.parametrize(
@@ -234,9 +234,13 @@ def test_find_numbers_returns_every_run() -> None:
         ("1000-150=850", [1000.0, 150.0, 850.0]),
         ("3-5", [3.0, 5.0]),
         ("(1+2)-3", [1.0, 2.0, 3.0]),
+        # 英字の直後も区切り。``Step-1`` や ``COVID-19`` は負の数ではない
+        ("Step-1", [1.0]),
+        ("COVID-19", [19.0]),
         # 負号は従来どおり読む
         ("-5", [-5.0]),
         ("x = -5", [-5.0]),
+        ("答えは-5", [-5.0]),
         ("5 - 8 = -3", [5.0, 8.0, -3.0]),
         # U+2212 は負号。NFKC は ASCII に畳まないので照合の前に置き換える
         ("−850", [-850.0]),

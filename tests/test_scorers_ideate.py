@@ -366,6 +366,8 @@ def test_崖はゲートで削られた場合にも立つ() -> None:
         # 語頭: 直前が ASCII 英数字なら当たらない
         ("fee", "Free coffee refills", False),
         ("fee", "I feel good", False),
+        # 語尾に裸の ``d`` を許さない。``fee`` + ``d`` は別の語
+        ("fee", "Does the boiler feed every room?", False),
         ("fee", "A small fee applies", True),
         ("fee", "Fees apply", True),
         ("fee", "(fee)", True),
@@ -381,7 +383,7 @@ def test_崖はゲートで削られた場合にも立つ() -> None:
         ("brew", "brewed fresh", True),
         ("brew", "brewing fresh", True),
         ("brew", "brewery tours", False),
-        ("queue", "queued up", True),
+        ("queue", "queued up", False),
         ("queue", "queues form", True),
         ("shop", "shopping day", False),
         ("shop", "shops open", True),

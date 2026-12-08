@@ -132,8 +132,8 @@ def _body_offset(raw: str, block: CodeBlock) -> int:
 # ------------------------------------------------------ 均衡した構造の抽出
 
 
-#: 1 つの領域で試す括弧の開始位置の上限。``[[[[…`` のように括弧だけが続く応答は、
-#: 開始位置ごとに末尾まで歩くので二乗に増える。実在の前置きの括弧は数個
+#: 1 つの領域で試す候補の上限。``[x] [x] [x] …`` のように通らない括弧が延々と続く応答で、
+#: 候補ごとの json.loads を際限なく回さない。実在の前置きの括弧は数個
 MAX_JSON_CANDIDATES = 64
 
 
@@ -183,9 +183,14 @@ def _json_spans(region: str) -> list[tuple[int, int, bool]]:
 
     **最初の括弧だけを候補にしない。** ``[as requested]`` や ``{x}`` のような
     前置きが先にあると、後ろに正しい JSON があっても形式不正になり、測っているのは
-    「前置きに括弧を書くか」になる。括弧の開始位置を前から順に候補にし、
+    「前置きに括弧を書くか」になる。均衡した範囲を前から順に候補にし、
     採るかどうかの判断（パースできたか）は呼び出し側が持つ。
     候補が無ければ空を返す。
+
+    **候補の内側は探さない。** 次は候補の終わりより後ろから探す。壊れた構造の中から
+    通る断片を拾うと、``{"note": "see [1, 2]",}`` の文字列の中身や、説明用のフェンスの
+    例（``{例: {"a": 0}}``）が答えになり、形式不正が「形式は正しい」に化ける。
+    閉じていない候補が出たら、そこで探すのをやめる。
     """
     spans: list[tuple[int, int, bool]] = []
     begin = 0
@@ -194,8 +199,11 @@ def _json_spans(region: str) -> list[tuple[int, int, bool]]:
         if found is None:
             break
         spans.append(found)
-        # 次は**開始位置の次**から探す。内側の構造も候補になる
-        begin = found[0] + 1
+        if not found[2]:
+            # 閉じていない（末尾まで届いた・括弧の対応が崩れた）候補の先は探さない。
+            # その先は文字列の中かどうかが分からない
+            break
+        begin = found[1]
     return spans
 
 
@@ -310,6 +318,11 @@ def _extract(
     first = None
     best = None
     for region, offset, block in _regions(raw, extractor, blocks):
+        # 全文（``block is None``）は最後に試す領域。json では前置きの括弧を飛ばして
+        # **前のフェンスの中身**を最初に通る候補として拾うので、フェンスで有効な候補が
+        # 見つかっていれば探し直さない。探し直すと最後のフェンスが最初のフェンスに巻き戻る
+        if fmt == "json" and block is None and best is not None:
+            continue
         spans: list[tuple[int, int, bool]] = []
         if fmt == "json" and extractor != "fenced":
             spans = _json_spans(region)
@@ -331,12 +344,14 @@ def _extract(
             ok = json_error is None and syntax_error is None
             if ok and entry_point is not None and not has_toplevel_def(payload, entry_point):
                 ok = False
+            if first is None:
+                first = candidate
             if ok:
                 if not take_last:
                     return candidate
                 best = candidate
-            if first is None:
-                first = candidate
+                # 「最後を採る」は**領域の間**の規則。同じ領域では最初に通った候補で止める
+                break
     if best is not None:
         return best
     assert first is not None

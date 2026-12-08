@@ -79,8 +79,10 @@ def _fold(text: str) -> str:
     return normalize(text).casefold()
 
 
-#: 語尾として許す活用・複数形。英語の語彙の語は、これ以外が続くと別の語とみなす
-_INFLECTION = r"(?:'s|es|ed|ing|s|d)?"
+#: 語尾として許す活用・複数形。英語の語彙の語は、これ以外が続くと別の語とみなす。
+#: **裸の ``d`` は入れない** — ``fee`` が ``feed`` に当たる。``e`` で終わる語の過去形
+#: （``scheduled`` ``queued``）は、ケースの語彙に明示して足す
+_INFLECTION = r"(?:'s|es|ed|ing|s)?"
 
 
 def _is_ascii_alnum(ch: str) -> bool:
@@ -95,7 +97,7 @@ def _term_matches(term: str, haystack: str) -> bool:
     英語の語だけを境界で縛る。
 
     - 語の先頭が ASCII 英数字なら、直前は ASCII 英数字であってはいけない
-    - 語の末尾が ASCII 英数字なら、後ろは「語尾（``s`` ``es`` ``ed`` ``d`` ``ing``
+    - 語の末尾が ASCII 英数字なら、後ろは「語尾（``s`` ``es`` ``ed`` ``ing``
       ``'s``）＋ ASCII 英数字でない文字か文末」。``fees`` ``lighting`` は当たり、
       ``classic`` ``rental`` は当たらない
     - 先頭や末尾が ASCII 英数字でない語（日本語、``give it back.`` のような句読点で

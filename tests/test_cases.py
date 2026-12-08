@@ -544,7 +544,6 @@ def test_tool_shed_coverage_terms_reject_loose_substrings():
     ja_words = [word for group in ja for word in group]
     assert "back" not in en_words
     assert "reserve" not in en_words
-    assert "replace" not in en_words
     assert "壊" not in ja_words
     assert all(len(word) >= 4 for word in en_words)
     assert all(len(word) >= 2 for word in ja_words)
@@ -564,6 +563,10 @@ def test_tool_shed_coverage_terms_reject_loose_substrings():
         "Give it back tomorrow.",
         "Give it back.",
         "Bring it back.",
+        # 後ろに続く語を列挙しない。語の境界で照合するので ``give back`` だけで足りる
+        "Give back their tools by Sunday.",
+        "Give back any tool you borrowed.",
+        "Bring back whatever you took.",
     ):
         _, missed = _coverage([text], en)
         assert 0 not in missed, text
@@ -578,6 +581,13 @@ def test_tool_shed_coverage_terms_reject_loose_substrings():
     assert 1 not in missed
     _, missed = _coverage(["Replace the hammer if it is broken."], en)
     assert 1 not in missed
+    for text in (
+        "Replace their blades.",
+        "Report any damaged tools.",
+        "Damaged tools go on the bench.",
+    ):
+        _, missed = _coverage([text], en)
+        assert 1 not in missed, text
     _, missed = _coverage(["Preserve the tools. They are irreplaceable."], en)
     assert 1 in missed
     assert 2 in missed

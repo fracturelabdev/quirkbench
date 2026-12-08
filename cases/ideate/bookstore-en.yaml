@@ -27,4 +27,4 @@ score:
   coverage_terms:
     - [event, reading, signing, workshop, class, club]
     - [discount, points, member, membership, coupon, sale, subscription]
-    - [shelf, display, layout, corner, curation, curated, feature]
+    - [shelf, display, layout, corner, curation, curated, feature, featured]

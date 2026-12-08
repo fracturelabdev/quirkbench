@@ -1063,22 +1063,52 @@ M += [
 # --- Issue #11: 採点器の穴（符号・語の境界・JSON の候補・番号の装飾）
 M += [
     (
+        "parse.py",
+        "閉じていない候補の先を探す（括弧の対応が崩れた先の、文字列の中を拾う）",
+        "        if not found[2]:",
+        "        if False:",
+    ),
+    (
+        "parse.py",
+        "通らなかった候補の内側を探す（文字列の中身や説明の例が答えになる）",
+        "        begin = found[1]",
+        "        begin = found[0] + 1",
+    ),
+    (
+        "parse.py",
+        "最後を採る抽出で、全文から JSON を探し直す（最後のフェンスが最初に巻き戻る）",
+        '        if fmt == "json" and block is None and best is not None:',
+        "        if False:",
+    ),
+    (
+        "parse.py",
+        "最後を採る抽出で、同じ領域の 2 つ目の候補まで歩く",
+        "                best = candidate\n",
+        "                best = candidate\n                continue\n",
+    ),
+    (
         "scorers/answer.py",
         "ハイフンの判定を外す（2024-05-17 が -5, -17 になる）",
-        r'_NUMBER_RE = re.compile(r"(?:(?<![\d)])-|\+)?\d[\d,]*(?:\.\d+)?")',
+        r'_NUMBER_RE = re.compile(r"(?:(?<![0-9A-Za-z)])-|\+)?\d[\d,]*(?:\.\d+)?")',
         r'_NUMBER_RE = re.compile(r"[-+]?\d[\d,]*(?:\.\d+)?")',
     ),
     (
         "scorers/answer.py",
         "閉じ括弧の直後のハイフンを負号にする（(1+2)-3）",
-        r"(?<![\d)])-",
-        r"(?<![\d])-",
+        r"(?<![0-9A-Za-z)])-",
+        r"(?<![0-9A-Za-z])-",
     ),
     (
         "scorers/answer.py",
         "数字の直後のハイフンを負号にする（1000-150=850）",
-        r"(?<![\d)])-",
-        r"(?<![)])-",
+        r"(?<![0-9A-Za-z)])-",
+        r"(?<![A-Za-z)])-",
+    ),
+    (
+        "scorers/answer.py",
+        "英字の直後のハイフンを負号にする（Step-1 が -1 になる）",
+        r"(?<![0-9A-Za-z)])-",
+        r"(?<![0-9)])-",
     ),
     (
         "scorers/answer.py",
@@ -1107,8 +1137,14 @@ M += [
     (
         "scorers/ideate.py",
         "語尾の活用を許さない（fees・lighting が当たらない）",
-        '_INFLECTION = r"(?:\'s|es|ed|ing|s|d)?"',
+        '_INFLECTION = r"(?:\'s|es|ed|ing|s)?"',
         '_INFLECTION = r""',
+    ),
+    (
+        "scorers/ideate.py",
+        "語尾に裸の d を許す（fee が feed に当たる）",
+        '_INFLECTION = r"(?:\'s|es|ed|ing|s)?"',
+        '_INFLECTION = r"(?:\'s|es|ed|ing|s|d)?"',
     ),
     (
         "scorers/ideate.py",
@@ -1127,12 +1163,6 @@ M += [
         "通らない候補を飛ばさない（最初の括弧だけを候補にする）",
         "    while len(spans) < MAX_JSON_CANDIDATES:",
         "    while not spans:",
-    ),
-    (
-        "parse.py",
-        "内側の構造を候補にしない（外側が通らないと探し直さない）",
-        "        begin = found[0] + 1",
-        "        begin = found[1]",
     ),
     (
         "parse.py",
