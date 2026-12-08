@@ -7,7 +7,7 @@ import urllib.error
 
 import pytest
 
-from quirkbench.ollama import Ollama, OllamaError, PromptTooLong
+from quirkbench.ollama import Ollama, OllamaError, PromptTooLong, has_tag
 
 
 class _Response:
@@ -127,6 +127,35 @@ def test_model_info_combines_tags_and_show(monkeypatch):
     _patch_urlopen(monkeypatch, behaviour)
     info = Ollama().model_info("m")
     assert (info.digest, info.max_context, info.parameter_size) == ("abc", 32768, "1.5B")
+
+
+@pytest.mark.parametrize(
+    ("name", "tagged"),
+    [
+        ("llama3.2", False),
+        ("llama3.2:3b", True),
+        ("hf.co/user/model", False),
+        ("hf.co/user/model:Q4_K_M", True),
+        ("registry.example:5000/model", False),
+        ("registry.example:5000/model:latest", True),
+    ],
+)
+def test_has_tag_looks_only_after_the_last_slash(name, tagged):
+    """``registry.example:5000/model`` の ``:5000`` はポートで、タグではない。"""
+    assert has_tag(name) is tagged
+
+
+def test_model_info_resolves_a_registry_name_with_a_port_to_latest(monkeypatch):
+    def behaviour(n):
+        if n == 1:
+            return _Response(
+                {"models": [{"model": "registry.example:5000/model:latest", "digest": "abc"}]}
+            )
+        return _Response({"details": {}, "model_info": {}})
+
+    _patch_urlopen(monkeypatch, behaviour)
+    info = Ollama().model_info("registry.example:5000/model")
+    assert (info.name, info.digest) == ("registry.example:5000/model:latest", "abc")
 
 
 def test_unknown_model_is_rejected(monkeypatch):

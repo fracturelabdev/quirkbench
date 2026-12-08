@@ -40,6 +40,14 @@ class PromptTooLong(OllamaError):
 _CONTEXT_REJECTION = "exceeds the available context size"
 
 
+def has_tag(model: str) -> bool:
+    """モデル名にタグが付いているか。**見るのは最後の ``/`` より後ろだけ。**
+
+    ``registry.example:5000/model`` の ``:5000`` はレジストリのポートで、タグではない。
+    """
+    return ":" in model.rsplit("/", 1)[-1]
+
+
 @dataclass(frozen=True)
 class ModelInfo:
     """1 モデルの同定情報。digest は ``/api/tags`` 由来（``/api/show`` は返さない）。"""
@@ -119,7 +127,7 @@ class Ollama:
         返す ``name`` は**解決後の名前**にする。``bge-m3`` と ``bge-m3:latest`` が
         別の名前のまま指紋に入ると、同じモデルが書き方だけで別キーになる（§13.5）。
         """
-        candidates = [model] if ":" in model else [model, f"{model}:latest"]
+        candidates = [model] if has_tag(model) else [model, f"{model}:latest"]
         resolved = ""
         digest = ""
         for entry in self.tags():

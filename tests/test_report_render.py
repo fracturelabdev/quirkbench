@@ -379,6 +379,26 @@ def test_a_collision_disables_shortening_for_everyone() -> None:
     assert short_names(models) == {m: m for m in models}
 
 
+def test_latest_is_shortened_to_the_model_name() -> None:
+    """``:latest`` はサイズを表すタグではない。``latest`` と書くと何のモデルか分からない（#27）。"""
+    from quirkbench.report.render_profile import short_names
+
+    assert short_names(["llama3.2:latest"]) == {"llama3.2:latest": "llama3.2"}
+    assert short_names(["a:latest", "b:latest"]) == {"a:latest": "a", "b:latest": "b"}
+
+
+def test_latest_mixed_with_size_tags_is_not_shortened() -> None:
+    """``llama3.2`` と ``3b`` を並べると、``3b`` が llama3.2 の別サイズだと読めない。
+
+    サイズのタグへの短縮は 1 ファミリのときだけ通用する。モデル名への短縮と混ざったら
+    どちらの読み方か判断できないので、全部を元の名前で出す。
+    """
+    from quirkbench.report.render_profile import short_names
+
+    for models in (["llama3.2:latest", "qwen2.5:7b"], ["llama3.2:latest", "llama3.2:3b"]):
+        assert short_names(models) == {m: m for m in models}
+
+
 def test_the_report_never_shows_two_models_under_one_name(tmp_path) -> None:
     store = build(
         tmp_path,
