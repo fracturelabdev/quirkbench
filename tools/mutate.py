@@ -856,6 +856,12 @@ M += [
     ),
     (
         "store.py",
+        "write_meta が置き換えのあとに親ディレクトリを fsync しない",
+        "                os.fsync(dir_fd)\n",
+        "                pass\n",
+    ),
+    (
+        "store.py",
         "write_meta が os.replace を使わず直接書く（途中で止まると meta.json が壊れる）",
         "            os.replace(tmp_name, path)",
         '            path.write_text(text, encoding="utf-8")',
@@ -1481,6 +1487,42 @@ M += [
         "qb score が実行器の指紋を score_run に渡さない",
         "store, cases, executor=executor, embedder=embedder, fingerprint=fingerprint",
         'store, cases, executor=executor, embedder=embedder, fingerprint=""',
+    ),
+    (
+        "cli.py",
+        "qb status が存在しない run で 0 を返す",
+        '        print(f"run {args.run!r} は存在しない", file=sys.stderr)\n        return 2\n    rows, report',
+        '        print(f"run {args.run!r} は存在しない", file=sys.stderr)\n        return 0\n    rows, report',
+    ),
+    (
+        "cli.py",
+        "qb status が存在しない run を stdout に出す",
+        '        print(f"run {args.run!r} は存在しない", file=sys.stderr)\n        return 2\n    rows, report',
+        '        print(f"run {args.run!r} は存在しない")\n        return 2\n    rows, report',
+    ),
+    (
+        "cli.py",
+        "qb lint-cases などの中断にも再開の案内を出す",
+        "        if args.command in _RESUMABLE:\n",
+        "        if True:\n",
+    ),
+    (
+        "cli.py",
+        "qb run・score の中断に再開の案内を出さない",
+        "        if args.command in _RESUMABLE:\n",
+        "        if False:\n",
+    ),
+    (
+        "cli.py",
+        "qb score の中断に再開の案内を出さない（再開できるコマンドの集合から外す）",
+        '_RESUMABLE = frozenset({"run", "score"})',
+        '_RESUMABLE = frozenset({"run"})',
+    ),
+    (
+        "cli.py",
+        "qb run の中断に再開の案内を出さない（再開できるコマンドの集合から外す）",
+        '_RESUMABLE = frozenset({"run", "score"})',
+        '_RESUMABLE = frozenset({"score"})',
     ),
     (
         "cli.py",
