@@ -343,10 +343,13 @@ def test_fenced_extractor_does_not_search_for_other_candidates() -> None:
 
 
 def test_json_candidate_search_is_capped() -> None:
-    """括弧だけが続く応答で二乗に増えないよう、試す開始位置に上限を置く。"""
-    ok = P.parse("[x] " * (P.MAX_JSON_CANDIDATES - 1) + '{"a": 1}', JSON_SPEC)
+    """括弧だけが続く応答で二乗に増えないよう、試す開始位置に上限を置く。
+
+    上限の値には依存させない（変異で巨大な値にしても、テストが巨大な入力を作らない）。
+    """
+    ok = P.parse("[x] " * 10 + '{"a": 1}', JSON_SPEC)
     assert ok.format_ok is True
-    capped = P.parse("[x] " * P.MAX_JSON_CANDIDATES + '{"a": 1}', JSON_SPEC)
+    capped = P.parse("[x] " * 200 + '{"a": 1}', JSON_SPEC)
     assert capped.format_ok is False
     assert capped.payload == "[x]"
 
