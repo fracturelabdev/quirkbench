@@ -25,7 +25,7 @@ from .report import (
     render_profile,
     render_stability,
 )
-from .report.aggregate import InconsistentRun, aggregate
+from .report.aggregate import InconsistentRun, UnrunCase, aggregate
 from .report.gateaudit import gate_audit
 from .report.stability import stability
 from .runner import ContextOverflow, DigestDrift, run
@@ -206,16 +206,33 @@ def _cmd_score(args: argparse.Namespace) -> int:
         # meta は 1 回だけ読んで 1 回だけ書く。2 回に分けると、後の書き込みが
         # 先の書き込みを読まないまま上書きする形になる
         meta = store.read_meta()
+        # **1 件も採点しなかった回は、記録済みの条件を今回の値で上書きしない。**
+        # 今回の条件で測った数字が無いのに、記録だけが今回の条件になるため。
+        # 実行器の項目と埋め込みの項目は、それぞれ 1 組で意味を持つ。組のどれか 1 つでも
+        # 記録済みなら、その組は丸ごと書かない（欠けた項目だけ補うと新旧の値が混ざる）。
+        # 組がまだ丸ごと無いときは書く（初回で対象が 0 件でも従来どおり）
+        groups: list[dict[str, object]] = []
         if executor is not None:
-            meta["canary_verdict"] = canary_verdict
-            meta["sandbox_applied"] = executor.sandbox_applied
-            meta["runner_fingerprint"] = fingerprint
+            groups.append(
+                {
+                    "canary_verdict": canary_verdict,
+                    "sandbox_applied": executor.sandbox_applied,
+                    "runner_fingerprint": fingerprint,
+                }
+            )
         if embedder is not None:
-            meta["embed_model"] = embedder.model
-            meta["embed_model_digest"] = embedder.model_digest
-            meta["embedder_fingerprint"] = embedder.fingerprint
-        if executor is not None or embedder is not None:
-            store.write_meta(meta)
+            groups.append(
+                {
+                    "embed_model": embedder.model,
+                    "embed_model_digest": embedder.model_digest,
+                    "embedder_fingerprint": embedder.fingerprint,
+                }
+            )
+        if summary.scored == 0:
+            groups = [g for g in groups if not any(k in meta for k in g)]
+        fresh = {k: v for g in groups for k, v in g.items()}
+        if fresh:
+            store.write_meta({**meta, **fresh})
     print(
         f"生成 {summary.total} / 採点 {summary.scored} / "
         f"採点済みスキップ {summary.skipped} / 生成失敗 {summary.generation_errors}"
@@ -248,6 +265,17 @@ def _cmd_score(args: argparse.Namespace) -> int:
     #   `qb report` が定義に無い生成（`undefined`）を警告に留めるのと揃える
     incomplete = bool(summary.infra or summary.unsupported)
     return 1 if incomplete else 0
+
+
+def _warn_unrun(unrun_cases: list[UnrunCase]) -> bool:
+    """記録された対象のケースが未生成のものを stderr に出す。あれば True（終了コード 1 の理由）。"""
+    for unrun in unrun_cases:
+        print(
+            f"  警告: 記録された対象のケース {unrun.case_id} が、モデル "
+            f"{', '.join(unrun.models)} で 1 件も生成されていない。qb run を回し直すこと",
+            file=sys.stderr,
+        )
+    return bool(unrun_cases)
 
 
 def _cmd_report(args: argparse.Namespace) -> int:
@@ -319,12 +347,7 @@ def _cmd_report(args: argparse.Namespace) -> int:
             f"  警告: ケース定義に無い生成が {agg.undefined} 件。集計から除いた",
             file=sys.stderr,
         )
-    for unrun in agg.unrun_cases:
-        print(
-            f"  警告: 記録された対象のケース {unrun.case_id} が、モデル "
-            f"{', '.join(unrun.models)} で 1 件も生成されていない。qb run を回し直すこと",
-            file=sys.stderr,
-        )
+    unrun = _warn_unrun(agg.unrun_cases)
     for item in agg.uneven:
         counts = ", ".join(f"{m}={n}" for m, n in sorted(item.n_by_model.items()))
         print(
@@ -336,7 +359,7 @@ def _cmd_report(args: argparse.Namespace) -> int:
         or agg.stale_only
         or agg.stale_only_models
         or agg.uneven
-        or agg.unrun_cases
+        or unrun
         or agg.unrecovered_errors
     )
     return 1 if incomplete else 0
@@ -356,6 +379,7 @@ def _cmd_stability(args: argparse.Namespace) -> int:
     path = out_dir / "stability.md"
     path.write_text(render_stability.render(result), encoding="utf-8")
     print(f"{path}")
+    unrun = _warn_unrun(result.unrun_cases)
 
     for dim in result.dims:
         if not dim.measurable:
@@ -375,7 +399,8 @@ def _cmd_stability(args: argparse.Namespace) -> int:
                     f"    注意: {model.model} は z={model.z_full:+.2f}σ だが"
                     f" {model.z_min:+.2f} … {model.z_max:+.2f} に振れる"
                 )
-    return 0
+    # 未実行のケースは集計から黙って抜けている。部分的な結果として 1 を返す（`qb report` と同じ）
+    return 1 if unrun else 0
 
 
 def _cmd_lint(args: argparse.Namespace) -> int:
