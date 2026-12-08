@@ -804,3 +804,452 @@ def _write_case_file(cases: Path, case_id: str) -> None:
         ),
         encoding="utf-8",
     )
+
+
+# ------------------------------------------------ qb score: ゲートと meta（#19）
+
+
+def _bad_code_gen_case(cases: Path) -> None:
+    root = cases / "code-gen"
+    root.mkdir(parents=True)
+    (root / "bad.yaml").write_text(
+        "id: bad\ndim: code-gen\nlang: ja\ntask: bad\nprompt: p\n"
+        "options: {num_predict: 512}\n"
+        "failure: {format: python, extract: fenced_or_whole, language: none, min_tokens: 20}\n"
+        "score:\n  kind: pytest\n  entry_point: f\n  timeout_seconds: 2\n"
+        "  test: |\n    def check(c):\n        assert c(1) == 1\n"
+        "  reference: |\n    def f(x):\n        return x\n",
+        encoding="utf-8",
+    )
+
+
+def _boom(*_args, **_kwargs):
+    raise AssertionError("ここへ来てはいけない")
+
+
+def _forbid_boundary(monkeypatch) -> None:
+    """境界・実機・ollama に触れる入口を、呼ばれたら落ちる代役にする。
+
+    ガードの変異で先へ進んだときに、本物の実行器（カナリアが `$HOME` に準備物を作る）や
+    ollama へ行かず、テストが落ちて終わるようにする。
+    """
+    for name in ("select_executor", "verify_positive_controls", "package_sha256", "profile_sha256"):
+        monkeypatch.setattr(cli, name, _boom)
+    monkeypatch.setattr(cli, "Ollama", _boom)
+    monkeypatch.setattr(cli, "OllamaEmbedder", _boom)
+    monkeypatch.setattr(cli, "score_run", _boom)
+
+
+def test_score_refuses_cases_that_fail_lint_before_scoring(tmp_path, monkeypatch, capsys):
+    """**規約を満たさないケースで採点を始めない。** 数字が出たあとで気づくことになる。"""
+    cases, runs = tmp_path / "cases", tmp_path / "runs"
+    _bad_code_gen_case(cases)
+    (runs / "r1").mkdir(parents=True)
+    _forbid_boundary(monkeypatch)
+    assert cli.main(["score", "--run", "r1", "--cases", str(cases), "--runs", str(runs)]) == 2
+    captured = capsys.readouterr()
+    assert "ケース定義が規約を満たしていない:" in captured.err
+    assert "  bad: [timeout_range]" in captured.err
+    assert captured.out == ""
+    assert not (runs / "r1" / "scores.jsonl").exists()
+
+
+class _FakeExecutor:
+    def __init__(self, sandbox_applied: bool) -> None:
+        self.sandbox_applied = sandbox_applied
+
+
+def _score_code_gen(tmp_path, monkeypatch, *, unsafe: bool, broken=None, summary=None):
+    """code-gen を採点する経路。境界そのものは差し替える（境界のテストは別）。"""
+    runs = tmp_path / "runs"
+    (runs / "r1").mkdir(parents=True)
+    seen: dict[str, object] = {}
+
+    def fake_select(*, unsafe_no_sandbox: bool = False):
+        seen["unsafe"] = unsafe_no_sandbox
+        seen["executor"] = _FakeExecutor(sandbox_applied=not unsafe_no_sandbox)
+        return seen["executor"]
+
+    def fake_score_run(store, cases, **kwargs):
+        seen["score_run_kwargs"] = kwargs
+        return summary or cli_summary()
+
+    monkeypatch.setattr(cli, "select_executor", fake_select)
+    monkeypatch.setattr(cli, "verify_positive_controls", lambda executor, cases: broken or [])
+    monkeypatch.setattr(cli, "package_sha256", lambda: "pkg")
+    monkeypatch.setattr(cli, "profile_sha256", lambda: "prof")
+    monkeypatch.setattr(cli, "score_run", fake_score_run)
+    monkeypatch.setattr(cli, "Ollama", _boom)
+    monkeypatch.setattr(cli, "OllamaEmbedder", _boom)
+    argv = ["score", "--run", "r1", "--cases", "cases", "--dims", "code-gen", "--runs", str(runs)]
+    if unsafe:
+        argv.append("--unsafe-no-sandbox")
+    return argv, runs, seen
+
+
+def cli_summary(**kwargs):
+    from quirkbench.scoring import ScoreSummary
+
+    return ScoreSummary(**kwargs)
+
+
+def test_score_records_the_sandbox_verdict_in_meta(tmp_path, monkeypatch, capsys):
+    summary = cli_summary(total=3, scored=3, exec_runs=2, exec_hits=1)
+    argv, runs, seen = _score_code_gen(tmp_path, monkeypatch, unsafe=False, summary=summary)
+    assert cli.main(argv) == 0
+    out = capsys.readouterr().out
+    assert "サンドボックス起動 2 回 / キャッシュヒット 1 回" in out
+    assert "埋め込み計算" not in out
+    assert seen["unsafe"] is False
+    meta = json.loads((runs / "r1" / "meta.json").read_text(encoding="utf-8"))
+    assert meta["canary_verdict"] == "pass"
+    assert meta["sandbox_applied"] is True
+    assert len(meta["runner_fingerprint"]) > 0
+    assert "embed_model" not in meta
+    # 実行器と指紋は採点へそのまま渡る（渡し忘れると採点がキャッシュも境界も使わない）
+    kwargs = seen["score_run_kwargs"]
+    assert kwargs["executor"] is seen["executor"]
+    assert kwargs["fingerprint"] == meta["runner_fingerprint"]
+    assert kwargs["embedder"] is None
+
+
+def test_score_unsafe_flag_is_passed_on_and_recorded(tmp_path, monkeypatch, capsys):
+    argv, runs, seen = _score_code_gen(tmp_path, monkeypatch, unsafe=True)
+    assert cli.main(argv) == 0
+    assert seen["unsafe"] is True
+    meta = json.loads((runs / "r1" / "meta.json").read_text(encoding="utf-8"))
+    assert seen["score_run_kwargs"]["executor"] is seen["executor"]
+    assert seen["score_run_kwargs"]["fingerprint"] == meta["runner_fingerprint"]
+    assert meta["canary_verdict"] == "skipped(unsafe)"
+    assert meta["sandbox_applied"] is False
+
+
+def test_score_refuses_when_a_positive_control_fails(tmp_path, monkeypatch, capsys):
+    """陽性対照が落ちた環境で採点しない。採点を始めないので meta も書かない。"""
+    argv, runs, _ = _score_code_gen(
+        tmp_path, monkeypatch, unsafe=False, broken=[("code-gen-x", "参照解が通らない")]
+    )
+    monkeypatch.setattr(cli, "score_run", _boom)
+    assert cli.main(argv) == 2
+    err = capsys.readouterr().err
+    assert "陽性対照が落ちた。採点を拒否する:" in err
+    assert "  code-gen-x: 参照解が通らない" in err
+    assert not (runs / "r1" / "meta.json").exists()
+
+
+class _EmbedClient:
+    """埋め込みだけ答える ollama。本文 → 角度の表で類似度を意図した値に置く。"""
+
+    def __init__(self, angles: dict[str, float] | None = None) -> None:
+        self.angles = angles or {}
+
+    def version(self):
+        return "0.0.0-fake"
+
+    def model_info(self, model):
+        from quirkbench.ollama import ModelInfo
+
+        return ModelInfo(f"{model}:latest", "emb-digest", "1B", "F16", "bert", 8192)
+
+    def embed(self, model, texts):
+        import math
+
+        return [
+            [math.cos(self.angles.get(t, 1.4)), math.sin(self.angles.get(t, 1.4))] for t in texts
+        ]
+
+
+def _ideate_yaml(cases: Path, case_id: str, task: str, lang: str, topic: str) -> None:
+    cases.mkdir(parents=True, exist_ok=True)
+    (cases / f"{case_id}.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "id": case_id,
+                "dim": "ideate",
+                "task": task,
+                "lang": lang,
+                "prompt": "p",
+                "failure": {"format": "none", "count": {"n": 3, "pattern": "numbered_list"}},
+                "score": {
+                    "kind": "ideate",
+                    "count": {"n": 3, "pattern": "numbered_list"},
+                    "topic": topic,
+                    "coverage_terms": [["あ"]],
+                },
+            },
+            allow_unicode=True,
+        ),
+        encoding="utf-8",
+    )
+
+
+def _squash(line: str) -> str:
+    """空白の並びを 1 つにする。列幅の調整だけでテストが落ちないようにする。"""
+    return " ".join(line.split())
+
+
+def _numbered(*items: str) -> str:
+    return "\n".join(f"{i + 1}. {t}" for i, t in enumerate(items))
+
+
+def _write_rows(runs: Path, run: str, rows: list[tuple[str, str]]) -> None:
+    run_dir = runs / run
+    run_dir.mkdir(parents=True, exist_ok=True)
+    lines = [
+        json.dumps(
+            {
+                "gen_id": f"g{i}",
+                "model": "m",
+                "case_id": case_id,
+                "seed": 1000,
+                "response": response,
+                "error": None,
+            },
+            ensure_ascii=False,
+        )
+        for i, (case_id, response) in enumerate(rows)
+    ]
+    (run_dir / "generations.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_score_ideate_records_the_embedder_in_meta(tmp_path, monkeypatch, capsys):
+    cases, runs = tmp_path / "cases", tmp_path / "runs"
+    _ideate_yaml(cases, "ideate-a-ja", "a", "ja", "お題A")
+    _write_rows(runs, "r1", [("ideate-a-ja", _numbered("あさ", "いち", "うみ"))])
+    monkeypatch.setattr(cli, "Ollama", lambda host: _EmbedClient())
+    passed: dict[str, object] = {}
+    real_score_run = cli.score_run
+
+    def recording_score_run(store, cases, **kwargs):
+        passed.update(kwargs)
+        return real_score_run(store, cases, **kwargs)
+
+    monkeypatch.setattr(cli, "score_run", recording_score_run)
+
+    assert (
+        cli.main(
+            [
+                "score",
+                "--run",
+                "r1",
+                "--cases",
+                str(cases),
+                "--runs",
+                str(runs),
+                "--embed-model",
+                "emb",
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "生成 1 / 採点 1" in out
+    # 解決後の名前と digest を meta に残す。サンドボックスの行は出さない
+    assert "埋め込み計算 4 本 / キャッシュヒット 0 本" in out
+    assert "サンドボックス" not in out
+    meta = json.loads((runs / "r1" / "meta.json").read_text(encoding="utf-8"))
+    assert meta["embed_model"] == "emb:latest"
+    assert meta["embed_model_digest"] == "emb-digest"
+    assert len(meta["embedder_fingerprint"]) > 0
+    assert "canary_verdict" not in meta
+    # 埋め込み器は採点へそのまま渡り、実行器・指紋は渡らない
+    assert passed["embedder"].fingerprint == meta["embedder_fingerprint"]
+    assert passed["embedder"].model == "emb:latest"
+    assert passed["executor"] is None
+    assert passed["fingerprint"] == ""
+
+    # 2 回目: 採点済みの生成は飛ばす（キャッシュの効きは `test_scoring` 側の担当）
+    assert cli.main(["score", "--run", "r1", "--cases", str(cases), "--runs", str(runs)]) == 0
+    assert "採点済みスキップ 1" in capsys.readouterr().out
+
+
+# ------------------------------------------------------------- qb stability
+
+
+def _stability_result():
+    from quirkbench.report.stability import DimStability, ModelStability, Stability
+
+    def model(name, z_full, replicates):
+        return ModelStability(model=name, z_full=z_full, replicates=replicates)
+
+    measurable = DimStability(
+        dim="instruct",
+        cases=4,
+        tasks=3,
+        observed=True,
+        models=(
+            model("崩れ小", 1.5, (-0.2, 1.0, 1.4)),
+            model("崩れ大", 2.2, (-0.5, 2.0, 2.0)),
+            model("ゼロ付近", 0.1, (-0.3, 0.5, 0.4)),
+            model("ゼロ", 0.0, (0.0, 0.0, 0.0)),
+            model("安定", 2.0, (1.5, 2.5, 2.0)),
+        ),
+    )
+    unobserved = DimStability(dim="reason", cases=2, tasks=2, observed=False, models=())
+    return Stability(run_id="r1", models=[], dims=[measurable, unobserved])
+
+
+def test_stability_prints_only_collapsed_claims_largest_z_first(tmp_path, monkeypatch, capsys):
+    cases, runs, out = tmp_path / "cases", tmp_path / "runs", tmp_path / "reports"
+    _write_two_cases(cases)
+    (runs / "r1").mkdir(parents=True)
+    monkeypatch.setattr(cli, "stability", lambda store, c: _stability_result())
+
+    rc = cli.main(
+        ["stability", "--run", "r1", "--cases", str(cases), "--runs", str(runs), "--out", str(out)]
+    )
+    assert rc == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == str(out / "r1" / "stability.md")
+    assert _squash(lines[1]) == "instruct 観測 3 件 / 最大幅 2.50 / 0 をまたぐ 4 本"
+    # z が 0 から離れているのに 0 をまたぐものだけを、z の絶対値が大きい順に名指しする
+    assert _squash(lines[2]) == "注意: 崩れ大 は z=+2.20σ だが -0.50 … +2.00 に振れる"
+    assert _squash(lines[3]) == "注意: 崩れ小 は z=+1.50σ だが -0.20 … +1.40 に振れる"
+    assert _squash(lines[4]) == "reason: 測っていない — この run に採点済みの生成が無い"
+    assert len(lines) == 5
+    assert "run `r1`" in (out / "r1" / "stability.md").read_text(encoding="utf-8")
+
+
+def test_stability_on_missing_run_is_an_error(tmp_path, capsys):
+    cases = tmp_path / "cases"
+    _write_two_cases(cases)
+    out = tmp_path / "reports"
+    rc = cli.main(
+        [
+            "stability",
+            "--run",
+            "nope",
+            "--cases",
+            str(cases),
+            "--runs",
+            str(tmp_path / "runs"),
+            "--out",
+            str(out),
+        ]
+    )
+    assert rc == 2
+    captured = capsys.readouterr()
+    assert "run 'nope' は存在しない" in captured.err
+    assert captured.out == ""
+    assert not out.exists()
+
+
+# ---------------------------------------------------- gate-audit（出力と終了コード）
+
+
+def _gate_audit_workspace(tmp_path: Path) -> tuple[Path, Path, Path]:
+    cases, runs, out = tmp_path / "cases", tmp_path / "runs", tmp_path / "reports"
+    _ideate_yaml(cases, "ideate-a-ja", "a", "ja", "お題A")
+    _ideate_yaml(cases, "ideate-b-ja", "b", "ja", "お題B")
+    _ideate_yaml(cases, "ideate-c-en", "c", "en", "topicC")
+    _write_rows(
+        runs,
+        "r1",
+        [
+            ("ideate-a-ja", _numbered("あさ", "いち", "うみ", "えき")),
+            ("ideate-b-ja", _numbered("かぜ", "きし", "くも", "けや")),
+            ("ideate-c-en", _numbered("dawn", "dusk", "noon", "night")),
+        ],
+    )
+    return cases, runs, out
+
+
+def _gate_audit_argv(cases: Path, runs: Path, out: Path, run: str = "r1") -> list[str]:
+    return [
+        "gate-audit",
+        "--run",
+        run,
+        "--cases",
+        str(cases),
+        "--runs",
+        str(runs),
+        "--out",
+        str(out),
+    ]
+
+
+def test_gate_audit_on_missing_run_names_the_run(tmp_path, monkeypatch, capsys):
+    cases, runs, out = _gate_audit_workspace(tmp_path)
+    monkeypatch.setattr(cli, "Ollama", _boom)
+    monkeypatch.setattr(cli, "OllamaEmbedder", _boom)
+    assert cli.main(_gate_audit_argv(cases, runs, out, run="nope")) == 2
+    captured = capsys.readouterr()
+    assert "run 'nope' は存在しない" in captured.err
+    assert captured.out == ""
+    assert not out.exists()
+
+
+def test_gate_audit_prints_a_line_per_case_and_names_the_unmeasured(tmp_path, monkeypatch, capsys):
+    cases, runs, out = _gate_audit_workspace(tmp_path)
+    angles = {"お題A": 0.0, "お題B": 1.5}
+    angles.update(dict.fromkeys(["あさ", "いち", "うみ", "えき"], 0.05))
+    angles.update(dict.fromkeys(["かぜ", "きし", "くも", "けや"], 1.5))
+    monkeypatch.setattr(cli, "Ollama", lambda host: _EmbedClient(angles))
+
+    assert cli.main(_gate_audit_argv(cases, runs, out)) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == str(out / "r1" / "gate-audit.md")
+    # a と b は分離できている（AUC 1.0・見逃し 0%・現行の閾値でも落ちない）
+    assert _squash(lines[1]) == "ideate-a-ja AUC 1.000 / 対照の見逃し 0.0% / 現行の誤除外 0.0%"
+    assert _squash(lines[2]) == "ideate-b-ja AUC 1.000 / 対照の見逃し 0.0% / 現行の誤除外 0.0%"
+    # c は同じ言語に別の task が無い。黙って落とさず理由を出す
+    assert (
+        _squash(lines[3])
+        == "ideate-c-en: 測っていない — 同じ次元・同じ言語に別の task が無いので対照を作れない"
+    )
+    assert len(lines) == 4
+
+    md = (out / "r1" / "gate-audit.md").read_text(encoding="utf-8")
+    assert "run `r1`" in md
+    assert "| `ideate-a-ja` | ja | 4 | 4 | 1.000 |" in md
+    assert "- `ideate-c-en` — 同じ次元・同じ言語に別の task が無いので対照を作れない" in md
+
+
+# ------------------------------------------------------------- qb status の警告
+
+
+def test_status_warns_about_corrupt_and_incomplete_rows(tmp_path, capsys):
+    run_dir = tmp_path / "runs" / "main"
+    run_dir.mkdir(parents=True)
+    # 4 行: 項目の足りない行 2 つ（error が無いので有効に数える。どちらも完了キーが
+    # 作れない）/ 途中の壊れた行 1 つ / 書きかけの末尾 1 つ
+    (run_dir / "generations.jsonl").write_text(
+        '{"gen_id": "g1", "model": "m", "case_id": "a", "seed": 1, "response": "x"}\n'
+        "{broken\n"
+        '{"gen_id": "g3", "model": "m"}\n'
+        '{"gen_id": "g4", "mod',
+        encoding="utf-8",
+    )
+    assert cli.main(["status", "--runs", str(tmp_path / "runs")]) == 0
+    out = capsys.readouterr().out
+    assert "末尾      : 書きかけの行あり（次回に再実行される）" in out
+    lines = [_squash(line) for line in out.splitlines()]
+    assert "行数 : 4（有効 2 / 失敗 0）" in lines
+    assert "警告 : 途中に壊れた行が 1 件" in lines
+    assert "警告 : 完了キーの項目が欠けた行が 2 件" in lines
+    assert "m 2 件" in lines
+
+
+def test_status_is_quiet_when_the_run_is_clean(workspace, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "Ollama", lambda host: FakeOllama())
+    cli.main(_argv(workspace))
+    capsys.readouterr()
+    assert cli.main(["status", "--runs", str(workspace / "runs")]) == 0
+    out = capsys.readouterr().out
+    assert "警告" not in out
+    assert "書きかけ" not in out
+
+
+# --------------------------------------------------------------- main の中断
+
+
+def test_keyboard_interrupt_exits_130_with_resume_hint(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "_cmd_lint", _raise_interrupt)
+    assert cli.main(["lint-cases"]) == 130
+    err = capsys.readouterr().err
+    assert "中断した。同じ --run 名で再実行すると続きから再開する" in err
+    assert "Traceback" not in err
+
+
+def _raise_interrupt(_args):
+    raise KeyboardInterrupt

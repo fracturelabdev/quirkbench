@@ -1370,6 +1370,108 @@ M += [
     ),
 ]
 
+# --- Issue #19: cli と render_gateaudit の出力・終了コード
+M += [
+    (
+        "report/render_gateaudit.py",
+        "ゲート監査の表が欠けた割合を nan% と書く（測っていないものが数字に見える）",
+        '    return NA if math.isnan(value) else f"{value:.1%}"',
+        '    return f"{value:.1%}"',
+    ),
+    (
+        "report/render_gateaudit.py",
+        "ゲート監査の表が対照 0 件をダッシュにせず 0 と書く",
+        "str(case.controls) if case.controls else NA",
+        "str(case.controls)",
+    ),
+    (
+        "report/render_gateaudit.py",
+        "ゲート監査が測れなかったケースの節を出さない",
+        "    out += _skipped(result)\n",
+        "",
+    ),
+    (
+        "report/render_gateaudit.py",
+        "ゲート監査が測れたケースを「測っていないもの」に並べる",
+        "    unmeasured = [c for c in result.cases if not c.measurable]",
+        "    unmeasured = [c for c in result.cases if c.measurable]",
+    ),
+    (
+        "report/render_gateaudit.py",
+        "ゲート監査の AUC を小数 2 桁に丸める",
+        "def _num(value: float, digits: int = 3) -> str:",
+        "def _num(value: float, digits: int = 2) -> str:",
+    ),
+    (
+        "cli.py",
+        "qb score が規約違反のケースでも採点を始める",
+        '    if issues:\n        print("ケース定義が規約を満たしていない:"',
+        '    if False:\n        print("ケース定義が規約を満たしていない:"',
+    ),
+    (
+        "cli.py",
+        "qb score が陽性対照の失敗でも採点を続ける",
+        "        if broken:\n",
+        "        if False:\n",
+    ),
+    (
+        "cli.py",
+        "qb score が --unsafe-no-sandbox の記録を meta に残さない",
+        '"skipped(unsafe)" if args.unsafe_no_sandbox else "pass"',
+        '"pass"',
+    ),
+    (
+        "cli.py",
+        "qb gate-audit が存在しない run で 0 を返す",
+        '        print(f"run {args.run!r} は存在しない", file=sys.stderr)\n'
+        "        return 2\n    if not any(case.score",
+        '        print(f"run {args.run!r} は存在しない", file=sys.stderr)\n'
+        "        return 0\n    if not any(case.score",
+    ),
+    (
+        "cli.py",
+        "qb stability が崩れた主張を z の小さい順に並べる",
+        "key=lambda m: -abs(m.z_full)",
+        "key=lambda m: abs(m.z_full)",
+    ),
+    (
+        "cli.py",
+        "qb stability が崩れていないモデルにも注意を出す",
+        "            if model.claim_collapsed:\n",
+        "            if True:\n",
+    ),
+    (
+        "cli.py",
+        "qb status が途中の壊れた行の警告を出さない",
+        "    if report.has_warning:\n",
+        "    if False:\n",
+    ),
+    (
+        "cli.py",
+        "qb score が実行器を score_run に渡さない",
+        "store, cases, executor=executor, embedder=embedder, fingerprint=fingerprint",
+        "store, cases, executor=None, embedder=embedder, fingerprint=fingerprint",
+    ),
+    (
+        "cli.py",
+        "qb score が埋め込み器を score_run に渡さない",
+        "store, cases, executor=executor, embedder=embedder, fingerprint=fingerprint",
+        "store, cases, executor=executor, embedder=None, fingerprint=fingerprint",
+    ),
+    (
+        "cli.py",
+        "qb score が実行器の指紋を score_run に渡さない",
+        "store, cases, executor=executor, embedder=embedder, fingerprint=fingerprint",
+        'store, cases, executor=executor, embedder=embedder, fingerprint=""',
+    ),
+    (
+        "cli.py",
+        "qb が中断を 130 で返さない",
+        "        return 130\n",
+        "        return 1\n",
+    ),
+]
+
 BOUNDARY = [
     (
         "gate.py",
