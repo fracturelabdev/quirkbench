@@ -1,6 +1,6 @@
 [project]
 name = "quirkbench"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "Profile the quirks of local LLMs served by Ollama — what each model is good and bad at, and how it fails."
 readme = "README.md"
 license = "MIT"
