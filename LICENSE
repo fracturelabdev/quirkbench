@@ -22,9 +22,11 @@ SOFTWARE.
 
 ---
 
-EXCEPTION — assets/
+EXCEPTION — the quirkbench symbol (assets/ and its copies)
 
-The identifiers in assets/ (the quirkbench symbol and its derivatives) are NOT
+The identifiers in assets/ (the quirkbench symbol and its derivatives), and the
+copies and derivatives of the symbol kept outside assets/ (site/favicon.svg,
+site/og.png and its source tools/og.svg), are NOT
 covered by the MIT License above. They are All rights reserved. See
 assets/LICENSE.
 

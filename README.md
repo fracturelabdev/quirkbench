@@ -698,7 +698,7 @@ run をまたぐと**引き算の相手が別の測定条件で測られたも�
 
 **コードとドキュメントは MIT**（`LICENSE`）。
 
-**`assets/` のブランド資産だけが対象外**で、**All rights reserved** です（`assets/LICENSE`）。
+**`assets/` のブランド資産と、その外にあるシンボルの複製（`site/favicon.svg`・`site/og.png`・`tools/og.svg`）だけが対象外**で、**All rights reserved** です（`assets/LICENSE`）。
 シンボルは quirkbench / fracturelab を指し示すための識別子なので、
 **別のものを指す標識として使われると識別子として機能しなくなります。**
 言及・リンクのための引用は、形を変えずに使う限り妨げません。

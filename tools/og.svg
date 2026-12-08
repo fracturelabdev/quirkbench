@@ -1,0 +1,20 @@
+<!-- site/og.png の元。作り方: tools/og.svg を 1200x630 のビューポートで開いて PNG に撮る
+     （site/ のサーバーに載せて Playwright 等でスクリーンショット）。
+     順位・点数・モデル名・実測値・グラフは入れない。シンボルは assets/logo.svg を形を変えずに置く。
+     書体はこのマシンのものを使う（Menlo、Hiragino Sans）。 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" role="img">
+  <title>quirkbench — ローカル LLM の癖を測る</title>
+  <rect width="1200" height="630" fill="#f6f5f1"/>
+  <rect x="0" y="0" width="1200" height="12" fill="#2f5d50"/>
+  <rect x="80" y="515" width="1040" height="2" fill="#dcd8ce"/>
+  <g transform="translate(80 150) scale(2.4)">
+    <rect width="100" height="100" rx="20" fill="#2f5d50"/>
+    <g fill="none" stroke="#f6f5f1" stroke-width="13" stroke-linecap="butt">
+      <path d="M70.5 45 A20.5 20.5 0 1 1 29.5 45 A20.5 20.5 0 1 1 70.5 45" stroke-dasharray="80 4 44.81"/>
+      <path d="M70.5 24.5 V82"/>
+    </g>
+  </g>
+  <text x="380" y="270" font-family="Menlo, 'SF Mono', Consolas, monospace" font-size="96" font-weight="500" fill="#1a1d1f" letter-spacing="-2">quirkbench</text>
+  <text x="384" y="350" font-family="'Hiragino Sans', 'Yu Gothic', sans-serif" font-size="44" fill="#4a4f54">ローカル LLM の癖を測る</text>
+  <text x="80" y="570" font-family="Menlo, 'SF Mono', Consolas, monospace" font-size="26" fill="#2f5d50">quirkbench.fracturelab.dev</text>
+</svg>

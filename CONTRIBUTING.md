@@ -71,6 +71,7 @@ uv run qb report --run probe
 **`assets/` がブランド資産です。** Organization の方針として、
 ロゴ・ワードマーク・`brand/` 相当のファイルは MIT ではなく **All rights reserved** で、
 リポジトリ直下の MIT の対象外です（`assets/LICENSE`）。
+`assets/` の外にあるシンボルの複製（`site/favicon.svg`・`site/og.png`・`tools/og.svg`）も同じ扱いです。
 
 **`assets/` に触れる PR は受けません。** 色の差し替え、比率の変更、回転、
 要素の追加や削除、ロックアップの差し替えを含みます。
