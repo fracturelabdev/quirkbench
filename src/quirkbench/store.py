@@ -246,6 +246,13 @@ class RunStore:
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(tmp_name, path)
+            # 置き換え（ディレクトリエントリの更新）自体も永続化する。
+            # _append と同じく fsync の失敗は握らず、呼び出し元へ伝える
+            dir_fd = os.open(self.dir, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
         except BaseException:
             Path(tmp_name).unlink(missing_ok=True)
             raise

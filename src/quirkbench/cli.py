@@ -427,8 +427,8 @@ def _cmd_gate_audit(args: argparse.Namespace) -> int:
 def _cmd_status(args: argparse.Namespace) -> int:
     store = RunStore(args.runs, args.run)
     if not store.dir.exists():
-        print(f"run {args.run!r} は存在しない")
-        return 1
+        print(f"run {args.run!r} は存在しない", file=sys.stderr)
+        return 2
     rows, report = store.generations()
     _, key_report = store.completed_keys()
     ok = [r for r in rows if not r.get("error")]
@@ -445,6 +445,9 @@ def _cmd_status(args: argparse.Namespace) -> int:
         subset = [r for r in ok if r.get("model") == model]
         print(f"  {model:20} {len(subset):5} 件")
     return 0
+
+
+_RESUMABLE = frozenset({"run", "score"})
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -479,7 +482,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"エラー: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
-        print("\n中断した。同じ --run 名で再実行すると続きから再開する", file=sys.stderr)
+        # 再開の案内は、完了キーで続きから進める run・score だけに出す。
+        # 他のコマンドで出すと、再実行しても何も再開しないのに再開できると読ませる
+        if args.command in _RESUMABLE:
+            print("\n中断した。同じ --run 名で再実行すると続きから再開する", file=sys.stderr)
+        else:
+            print("\n中断した", file=sys.stderr)
         return 130
     return 2
 
