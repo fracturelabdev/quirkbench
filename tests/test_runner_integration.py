@@ -259,3 +259,219 @@ def test_run_records_the_plan_before_asking_the_server(tmp_path: Path):
         meta = store.read_meta()
         assert meta["case_ids"] == ["a"]
         assert sorted(meta["models"]) == ["m", "n"]
+
+
+# ------------------------- モデル名の表記ゆれ（#27）
+
+
+class ResolvingOllama(FakeOllama):
+    """実機の ``Ollama.model_info`` と同じく、タグを省いた名前を ``:latest`` に解決して返す。
+
+    タグは最後の ``/`` より後ろの ``:``（``registry:5000/model`` のポートはタグではない）。
+    """
+
+    def model_info(self, model):
+        resolved = model if ":" in model.rsplit("/", 1)[-1] else f"{model}:latest"
+        return ModelInfo(resolved, self.digest, "1.5B", "Q4", "qwen2", 32768)
+
+
+def _run_models(tmp_path, client, models, *, notices=None, **kwargs):
+    with RunStore(tmp_path, "r") as store:
+        return run(
+            store=store,
+            client=client,
+            cases=[CASE],
+            models=models,
+            repeats=1,
+            report=lambda _msg: None,
+            notify=(notices.append if notices is not None else lambda _msg: None),
+            **kwargs,
+        )
+
+
+def _recorded_models(tmp_path) -> list[str]:
+    rows, _ = RunStore(tmp_path, "r").generations()
+    return [row["model"] for row in rows]
+
+
+def test_new_run_records_the_resolved_model_name(tmp_path: Path):
+    _run_models(tmp_path, ResolvingOllama(), ["llama3.2"])
+    assert _recorded_models(tmp_path) == ["llama3.2:latest"]
+    meta = RunStore(tmp_path, "r").read_meta()
+    assert set(meta["model_digests"]) == {"llama3.2:latest"}
+
+
+def test_spellings_of_one_model_in_one_call_are_merged(tmp_path: Path):
+    """同じモデルを 2 回測らない。最初に出た位置の順序を保ち、まとめたことを知らせる。"""
+    notices: list[str] = []
+    client = ResolvingOllama()
+    _run_models(tmp_path, client, ["b", "a", "b:latest"], notices=notices)
+    assert client.generated == 2
+    assert _recorded_models(tmp_path) == ["b:latest", "a:latest"]
+    assert len(notices) == 1
+    assert "b:latest" in notices[0]
+
+
+def test_no_notice_when_nothing_is_merged(tmp_path: Path):
+    notices: list[str] = []
+    _run_models(tmp_path, ResolvingOllama(), ["a", "b"], notices=notices)
+    assert notices == []
+
+
+def test_resume_keeps_the_spelling_recorded_by_an_old_run(tmp_path: Path):
+    """正規化前の版で ``llama3.2`` として記録した run を ``llama3.2:latest`` で再開しても、
+    再生成せず、記録済みの表記を使い続ける（レポートで 2 行にしない）。"""
+    _run_models(tmp_path, FakeOllama(), ["llama3.2"])  # 旧版: 打った名前のまま記録する
+    client = ResolvingOllama()
+    progress = _run_models(tmp_path, client, ["llama3.2:latest"])
+    assert (progress.generated, progress.skipped, client.generated) == (0, 1, 0)
+    assert _recorded_models(tmp_path) == ["llama3.2"]
+    meta = RunStore(tmp_path, "r").read_meta()
+    assert set(meta["models"]) == {"llama3.2"}
+
+
+def test_old_spelling_is_kept_by_spelling_alone_when_no_digest_was_recorded(tmp_path: Path):
+    _run_models(tmp_path, FakeOllama(), ["llama3.2"])
+    with RunStore(tmp_path, "r") as store:
+        meta = store.read_meta()
+        store.write_meta({k: v for k, v in meta.items() if k != "model_digests"})
+    client = ResolvingOllama()
+    progress = _run_models(tmp_path, client, ["llama3.2:latest"])
+    assert (progress.generated, client.generated) == (0, 0)
+    assert _recorded_models(tmp_path) == ["llama3.2"]
+
+
+def test_old_spelling_with_another_digest_aborts_by_default(tmp_path: Path):
+    """表記だけ違う名前は同じモデル。中身が変わっていれば、その表記で digest の検査に掛ける。
+
+    解決後の名前で新しく測ると、モデルの更新が警告なしにレポートの 2 行目になる。
+    """
+    _run_models(tmp_path, FakeOllama(digest="d1"), ["llama3.2"])
+    with pytest.raises(DigestDrift, match="allow-digest-drift"):
+        _run_models(tmp_path, ResolvingOllama(digest="d2"), ["llama3.2:latest"])
+
+
+def test_old_spelling_with_another_digest_can_be_allowed_explicitly(tmp_path: Path):
+    _run_models(tmp_path, FakeOllama(digest="d1"), ["llama3.2"])
+    client = ResolvingOllama(digest="d2")
+    progress = _run_models(tmp_path, client, ["llama3.2:latest"], allow_digest_drift=True)
+    assert (progress.generated, client.generated) == (1, 1)
+    assert _recorded_models(tmp_path) == ["llama3.2", "llama3.2"]
+    meta = RunStore(tmp_path, "r").read_meta()
+    assert set(meta["models"]) == {"llama3.2"}
+    assert meta["model_digests"] == {"llama3.2": "d2"}
+
+
+def test_old_spelling_of_another_model_is_not_reused(tmp_path: Path):
+    """digest が同じでも、表記の正規化で一致しない名前は流用しない。"""
+    _run_models(tmp_path, FakeOllama(), ["other"])
+    client = ResolvingOllama()
+    _run_models(tmp_path, client, ["llama3.2"])
+    assert client.generated == 1
+    assert _recorded_models(tmp_path) == ["other", "llama3.2:latest"]
+
+
+def test_exact_resolved_name_wins_over_an_old_spelling(tmp_path: Path):
+    """両方の表記が記録済みなら（旧版で 2 通りに打った run）、解決後の名前そのものを使う。"""
+    _run_models(tmp_path, FakeOllama(), ["llama3.2"])
+    with RunStore(tmp_path, "r") as store:
+        meta = store.read_meta()
+        digests = {**meta["model_digests"], "llama3.2:latest": "d1"}
+        store.write_meta({**meta, "model_digests": digests})
+    client = ResolvingOllama()
+    _run_models(tmp_path, client, ["llama3.2"])
+    assert _recorded_models(tmp_path) == ["llama3.2", "llama3.2:latest"]
+    meta = RunStore(tmp_path, "r").read_meta()
+    assert set(meta["models"]) == {"llama3.2:latest"}
+
+
+def test_registry_port_is_not_taken_for_a_tag(tmp_path: Path):
+    """``registry.example:5000/model`` の ``:5000`` はタグではない。``:latest`` と同じモデル。"""
+    _run_models(tmp_path, FakeOllama(), ["registry.example:5000/model"])  # 旧版の記録
+    client = ResolvingOllama()
+    progress = _run_models(tmp_path, client, ["registry.example:5000/model:latest"])
+    assert (progress.generated, client.generated) == (0, 0)
+    assert _recorded_models(tmp_path) == ["registry.example:5000/model"]
+
+
+class _FailsAt(ResolvingOllama):
+    """問い合わせの途中で止まる（サーバの失敗・中断）。"""
+
+    def __init__(self, where: str):
+        super().__init__()
+        self.where = where
+
+    def model_info(self, model):
+        if self.where == "model_info":
+            raise OllamaError("届かない")
+        return super().model_info(model)
+
+    def version(self):
+        if self.where == "version":
+            raise OllamaError("届かない")
+        return super().version()
+
+
+@pytest.mark.parametrize("where", ["model_info", "version"])
+@pytest.mark.parametrize(
+    ("first", "recorded", "again"),
+    [
+        # 正規化済みの run（記録は :latest）をタグなしで再実行する
+        (ResolvingOllama, "llama3.2:latest", "llama3.2"),
+        # 逆向き: 旧版の記録（タグなし）を :latest で再実行する
+        (FakeOllama, "llama3.2", "llama3.2:latest"),
+    ],
+)
+def test_interrupted_rerun_keeps_the_recorded_spelling_in_meta(
+    tmp_path: Path, where, first, recorded, again
+):
+    """問い合わせ前に書く meta でも記録済みの表記を使う。
+
+    打った名前で書くと、中断した時点で ``meta.models`` のキーが外れ、``qb report`` が
+    生成済みのモデルを未生成と警告して終了コード 1 になる。前回の諸元も消える。
+    """
+    from quirkbench.report.aggregate import aggregate
+
+    _run_models(tmp_path, first(), [recorded])
+    before = RunStore(tmp_path, "r").read_meta()["models"][recorded]
+    with pytest.raises(OllamaError):
+        _run_models(tmp_path, _FailsAt(where), [again, recorded])
+    store = RunStore(tmp_path, "r")
+    meta = store.read_meta()
+    assert meta["models"] == {recorded: before}
+    assert aggregate(store, [CASE]).unrun_cases == []
+
+
+class _GenerationFails(ResolvingOllama):
+    def generate(self, model, prompt, options):
+        raise OllamaError("boom")
+
+
+@pytest.mark.parametrize("typed", ["llama3.2", "llama3.2:latest"])
+def test_resume_after_only_the_plan_was_written_ends_on_the_resolved_name(tmp_path: Path, typed):
+    """生成が無く ``meta.models`` だけ残った run の再開は、新しい run と同じ表記で終わる。"""
+    from quirkbench.report.aggregate import aggregate
+
+    with pytest.raises(OllamaError):
+        _run_models(tmp_path, _FailsAt("model_info"), ["llama3.2"])
+    assert set(RunStore(tmp_path, "r").read_meta()["models"]) == {"llama3.2"}
+    _run_models(tmp_path, ResolvingOllama(), [typed])
+    store = RunStore(tmp_path, "r")
+    assert set(store.read_meta()["models"]) == {"llama3.2:latest"}
+    assert set(_recorded_models(tmp_path)) == {"llama3.2:latest"}
+    assert aggregate(store, [CASE]).unrun_cases == []
+
+
+@pytest.mark.parametrize("source", ["completed", "model_digests", "models"])
+def test_meta_before_asking_reads_each_kind_of_record(tmp_path: Path, source):
+    """記録済みの表記は、完了キー・``model_digests``・``meta.models`` のどれか 1 つにあれば使う。"""
+    first = ResolvingOllama() if source == "completed" else _GenerationFails()
+    _run_models(tmp_path, first, ["llama3.2"])  # 記録は llama3.2:latest
+    keep = {"completed": set(), "model_digests": {"model_digests"}, "models": {"models"}}[source]
+    with RunStore(tmp_path, "r") as store:
+        meta = store.read_meta()
+        dropped = {"model_digests", "models"} - keep
+        store.write_meta({k: v for k, v in meta.items() if k not in dropped})
+    with pytest.raises(OllamaError):
+        _run_models(tmp_path, _FailsAt("model_info"), ["llama3.2"])
+    assert set(RunStore(tmp_path, "r").read_meta()["models"]) == {"llama3.2:latest"}

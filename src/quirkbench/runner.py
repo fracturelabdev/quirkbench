@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import platform
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -19,7 +20,7 @@ from typing import Any
 from . import keys
 from .cases import Case
 from .clock import now_iso
-from .ollama import ModelInfo, Ollama, OllamaError, PromptTooLong
+from .ollama import ModelInfo, Ollama, OllamaError, PromptTooLong, has_tag
 from .store import RunStore
 
 
@@ -85,6 +86,32 @@ def plan_work(
     ]
 
 
+def _with_tag(name: str) -> str:
+    """タグを省いた名前を ``:latest`` 付きにそろえる（ollama 自身の規約）。"""
+    return name if has_tag(name) else f"{name}:latest"
+
+
+def _recorded_name(name: str, recorded: set[str]) -> str:
+    """この run で使うモデルの表記。**名前だけで決める**（サーバに聞かない）。
+
+    #27 より前の版は打った名前のまま記録していた。``name`` がまだ記録に無く、
+    表記の正規化（タグなし ⇔ ``:latest``）で一致する記録済みの名前があれば、
+    **記録済みの表記を使い続ける。** 使わないと完了キーが別物になって再生成され、
+    レポートに同じモデルが 2 行並ぶ。digest は見ない — 中身が変わっていれば、
+    その表記のまま呼び出し側の digest の検査（``DigestDrift``）に掛かる。
+    """
+    if name in recorded:
+        return name
+    for candidate in sorted(recorded):
+        if _with_tag(candidate) == _with_tag(name):
+            return candidate
+    return name
+
+
+def _stderr(message: str) -> None:
+    print(message, file=sys.stderr)
+
+
 def run(
     *,
     store: RunStore,
@@ -95,6 +122,7 @@ def run(
     base_seed: int = 1000,
     allow_digest_drift: bool = False,
     report: Callable[[str], None] = print,
+    notify: Callable[[str], None] = _stderr,
 ) -> Progress:
     completed, read_report = store.completed_keys()
     if read_report.has_warning:
@@ -113,21 +141,36 @@ def run(
     # **対象の記録は、サーバに問い合わせる前に書く。** モデル情報の取得の待ちで止まると、
     # 後ろで書く形では記録が残らず、`qb report` が中断に気づけない。モデルの諸元は
     # 分かっている分（前回の記録）だけを入れ、揃ってから下で上書きする
+    # **ここでも記録済みの表記を使う**（サーバに聞かずに判別できる範囲で）。打った名前で
+    # 書くと、中断した時点で `meta.models` のキーが記録と外れ、`qb report` が生成済みの
+    # モデルを未生成と警告する。前回の諸元も引けなくなる（#27）
+    completed_models = {key[0] for key in completed}
     known_models = previous_meta.get("models") or {}
+    planned = completed_models | set(previous_meta.get("model_digests") or {}) | set(known_models)
     meta = {
         **previous_meta,
         "run_id": store.run_id,
         "created_at": previous_meta.get("created_at") or now_iso(),
-        "models": {m: known_models.get(m, {}) for m in models},
+        "models": {
+            label: known_models.get(label, {})
+            for label in (_recorded_name(m, planned) for m in models)
+        },
         # 中断した run を `qb report` で見つけるための、対象ケースの記録。毎回上書き
         "case_ids": sorted({case.id for case in cases}),
     }
     store.write_meta(meta)
     known_digests: dict[str, str] = dict(meta.get("model_digests") or {})
 
+    # **解決後の名前で表記を決めるのはここ 1 箇所**（規則は上と同じ `_recorded_name`）。
+    # 以降（生成の記録・完了キー・meta）は打った名前ではなく、ここで決めた表記を使う（#27）
     infos: dict[str, ModelInfo] = {}
-    for model in models:
-        info = client.model_info(model)
+    merged: list[str] = []
+    for typed in models:
+        info = client.model_info(typed)
+        model = _recorded_name(info.name, set(known_digests) | completed_models)
+        if model in infos:
+            merged.append(f"{typed} -> {model}")
+            continue
         previous = known_digests.get(model)
         if previous and previous != info.digest:
             message = (
@@ -139,6 +182,8 @@ def run(
             report("警告: " + message + " 続行する（レポートは両方の digest を併記する）")
         infos[model] = info
         known_digests[model] = info.digest
+    if merged:
+        notify(f"注記: 同じモデルを指す名前をまとめた（{', '.join(merged)}）")
 
     ollama_version = client.version()
     store.write_meta(
@@ -154,7 +199,7 @@ def run(
         }
     )
 
-    work = plan_work(cases, models, repeats, base_seed)
+    work = plan_work(cases, list(infos), repeats, base_seed)
     progress = Progress(total=len(work))
 
     for position, (model, case, seed) in enumerate(work, start=1):

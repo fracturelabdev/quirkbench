@@ -13,6 +13,8 @@ from .aggregate import Aggregation, DimStat
 UNTRUSTED_MARK = "!"
 #: 母数 0 / 対象外。**0 と書かない** — 0 は「差が無い」であって「測っていない」ではない
 NA = "—"
+#: サイズを表さないタグ。短縮名ではモデル名（``:`` より前）を使う
+LATEST_TAG = ":latest"
 
 
 def _row(cells: list[str]) -> str:
@@ -33,8 +35,19 @@ def short_names(models: list[str]) -> dict[str, str]:
     短縮は読みやすさのためのもので、**同定を壊してよい理由にはならない。**
     1 つでも衝突したら、全部を元の名前で出す — 一部だけ短縮すると、
     どれが短縮されているのかを読み手が判断できない。
+
+    ``:latest`` はサイズを表すタグではないので、モデル名（``:`` より前）に縮める。
+    サイズのタグへの短縮と混ざると（``llama3.2`` と ``3b``）、``3b`` がどのファミリかを
+    読み手が判断できないので、そのときも全部を元の名前で出す（#27）。
     """
-    short = {m: (m.split(":", 1)[-1] if ":" in m else m) for m in models}
+    latest = [m for m in models if m.endswith(LATEST_TAG)]
+    sized = [m for m in models if ":" in m and not m.endswith(LATEST_TAG)]
+    if latest and sized:
+        return {m: m for m in models}
+    short = {
+        m: (m.removesuffix(LATEST_TAG) if m in latest else m.split(":", 1)[-1] if ":" in m else m)
+        for m in models
+    }
     if len(set(short.values())) != len(models):
         return {m: m for m in models}
     return short

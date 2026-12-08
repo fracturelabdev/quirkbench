@@ -8,7 +8,7 @@ import yaml
 
 from quirkbench import cli
 from quirkbench.store import RunStore
-from tests.test_runner_integration import FakeOllama
+from tests.test_runner_integration import FakeOllama, ResolvingOllama
 
 CASE = {
     "id": "a",
@@ -114,6 +114,40 @@ def test_digest_drift_can_be_overridden(workspace, monkeypatch):
     cli.main(_argv(workspace))
     monkeypatch.setattr(cli, "Ollama", lambda host: FakeOllama(digest="d2"))
     assert cli.main(_argv(workspace, "--allow-digest-drift")) == 0
+
+
+def _run_argv(workspace: Path, models: str) -> list[str]:
+    argv = _argv(workspace)
+    argv[argv.index("--models") + 1] = models
+    return argv
+
+
+def _recorded_models(workspace: Path) -> list[str]:
+    rows, _ = RunStore(workspace / "runs", "main").generations()
+    return [row["model"] for row in rows]
+
+
+def test_rerun_with_latest_suffix_does_not_regenerate(workspace, monkeypatch, capsys):
+    """#27: ``llama3.2`` で作った run を ``llama3.2:latest`` で再実行しても生成が増えない。"""
+    monkeypatch.setattr(cli, "Ollama", lambda host: ResolvingOllama())
+    assert cli.main(_run_argv(workspace, "llama3.2")) == 0
+    capsys.readouterr()
+    assert cli.main(_run_argv(workspace, "llama3.2:latest")) == 0
+    assert "生成 0" in capsys.readouterr().out
+    assert _recorded_models(workspace) == ["llama3.2:latest"] * 2
+
+
+def test_two_spellings_in_one_call_are_measured_once(workspace, monkeypatch, capsys):
+    """#27: 同じ呼び出しに 2 通りの表記を渡しても 1 回分だけ測り、stderr に知らせる。"""
+    client = ResolvingOllama()
+    monkeypatch.setattr(cli, "Ollama", lambda host: client)
+    assert cli.main(_run_argv(workspace, "llama3.2,llama3.2:latest")) == 0
+    captured = capsys.readouterr()
+    assert client.generated == 2  # --repeats 2 の 1 モデル分
+    assert _recorded_models(workspace) == ["llama3.2:latest"] * 2
+    notices = [line for line in captured.err.splitlines() if "llama3.2" in line]
+    assert len(notices) == 1
+    assert "まとめた" in notices[0]
 
 
 # ---------------------------------------------------------------- qb score
