@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import platform
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -85,6 +86,32 @@ def plan_work(
     ]
 
 
+def _with_tag(name: str) -> str:
+    """タグを省いた名前を ``:latest`` 付きにそろえる（ollama 自身の規約）。"""
+    return name if ":" in name else f"{name}:latest"
+
+
+def _recorded_label(info: ModelInfo, known_digests: dict[str, str], recorded: set[str]) -> str:
+    """この run で使うモデルの表記。既定は解決後の名前（``info.name``）。
+
+    #27 より前の版は打った名前のまま記録していた。解決後の名前がまだ記録に無く、
+    表記の正規化（タグなし ⇔ ``:latest``）で一致する記録済みの名前があれば、
+    **記録済みの表記を使い続ける。** 使わないと完了キーが別物になって再生成され、
+    レポートに同じモデルが 2 行並ぶ。digest は見ない — 中身が変わっていれば、
+    その表記のまま呼び出し側の digest の検査（``DigestDrift``）に掛かる。
+    """
+    if info.name in known_digests or info.name in recorded:
+        return info.name
+    for name in sorted(set(known_digests) | recorded):
+        if _with_tag(name) == _with_tag(info.name):
+            return name
+    return info.name
+
+
+def _stderr(message: str) -> None:
+    print(message, file=sys.stderr)
+
+
 def run(
     *,
     store: RunStore,
@@ -95,6 +122,7 @@ def run(
     base_seed: int = 1000,
     allow_digest_drift: bool = False,
     report: Callable[[str], None] = print,
+    notify: Callable[[str], None] = _stderr,
 ) -> Progress:
     completed, read_report = store.completed_keys()
     if read_report.has_warning:
@@ -125,9 +153,17 @@ def run(
     store.write_meta(meta)
     known_digests: dict[str, str] = dict(meta.get("model_digests") or {})
 
+    # **モデル名の正規化はここ 1 箇所。** 以降（生成の記録・完了キー・meta）は
+    # 打った名前ではなく、ここで決めた表記を使う（#27）
+    recorded = {key[0] for key in completed}
     infos: dict[str, ModelInfo] = {}
-    for model in models:
-        info = client.model_info(model)
+    merged: list[str] = []
+    for typed in models:
+        info = client.model_info(typed)
+        model = _recorded_label(info, known_digests, recorded)
+        if model in infos:
+            merged.append(f"{typed} -> {model}")
+            continue
         previous = known_digests.get(model)
         if previous and previous != info.digest:
             message = (
@@ -139,6 +175,8 @@ def run(
             report("警告: " + message + " 続行する（レポートは両方の digest を併記する）")
         infos[model] = info
         known_digests[model] = info.digest
+    if merged:
+        notify(f"注記: 同じモデルを指す名前をまとめた（{', '.join(merged)}）")
 
     ollama_version = client.version()
     store.write_meta(
@@ -154,7 +192,7 @@ def run(
         }
     )
 
-    work = plan_work(cases, models, repeats, base_seed)
+    work = plan_work(cases, list(infos), repeats, base_seed)
     progress = Progress(total=len(work))
 
     for position, (model, case, seed) in enumerate(work, start=1):

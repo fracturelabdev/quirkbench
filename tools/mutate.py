@@ -1532,6 +1532,70 @@ M += [
     ),
 ]
 
+# --- Issue #27: モデル名の表記ゆれで同じモデルを二重に測らない
+M += [
+    (
+        "runner.py",
+        "打った名前をそのまま記録に使う（解決後の名前に正規化しない）",
+        "        model = _recorded_label(info, known_digests, recorded)",
+        "        model = typed",
+    ),
+    (
+        "runner.py",
+        "タグなしを :latest にそろえない（旧表記と照合できない）",
+        '    return name if ":" in name else f"{name}:latest"',
+        "    return name",
+    ),
+    (
+        "runner.py",
+        "解決後の名前が記録済みでも旧表記を優先する",
+        "    if info.name in known_digests or info.name in recorded:",
+        "    if False:",
+    ),
+    (
+        "runner.py",
+        "表記の正規化で一致しない記録済みの名前も流用する",
+        "        if _with_tag(name) == _with_tag(info.name):",
+        "        if True:",
+    ),
+    (
+        "runner.py",
+        "表記違いの記録済みの名前を流用しない（digest の検査を素通りして 2 行になる）",
+        "        if _with_tag(name) == _with_tag(info.name):",
+        "        if False:",
+    ),
+    (
+        "runner.py",
+        "記録済みの生成のモデル名を照合に使わない",
+        "    recorded = {key[0] for key in completed}",
+        "    recorded: set[str] = set()",
+    ),
+    (
+        "runner.py",
+        "同じ呼び出しの重複をまとめない（同じモデルを 2 回測る）",
+        "        if model in infos:",
+        "        if False:",
+    ),
+    (
+        "runner.py",
+        "打った名前の並びで生成を回す（まとめた重複も回す）",
+        "    work = plan_work(cases, list(infos), repeats, base_seed)",
+        "    work = plan_work(cases, models, repeats, base_seed)",
+    ),
+    (
+        "runner.py",
+        "まとめていなくても知らせる",
+        "    if merged:",
+        "    if True:",
+    ),
+    (
+        "runner.py",
+        "まとめた知らせを stderr ではなく stdout に出す",
+        "    notify: Callable[[str], None] = _stderr,",
+        "    notify: Callable[[str], None] = print,",
+    ),
+]
+
 BOUNDARY = [
     (
         "gate.py",
