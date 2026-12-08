@@ -31,7 +31,7 @@ from .report.stability import stability
 from .runner import ContextOverflow, DigestDrift, run
 from .sandbox import package_sha256
 from .scoring import score_run
-from .store import RunLocked, RunStore
+from .store import CorruptMeta, RunLocked, RunStore
 
 
 def _split(value: str | None) -> set[str] | None:
@@ -319,6 +319,12 @@ def _cmd_report(args: argparse.Namespace) -> int:
             f"  警告: ケース定義に無い生成が {agg.undefined} 件。集計から除いた",
             file=sys.stderr,
         )
+    for unrun in agg.unrun_cases:
+        print(
+            f"  警告: 記録された対象のケース {unrun.case_id} が、モデル "
+            f"{', '.join(unrun.models)} で 1 件も生成されていない。qb run を回し直すこと",
+            file=sys.stderr,
+        )
     for item in agg.uneven:
         counts = ", ".join(f"{m}={n}" for m, n in sorted(item.n_by_model.items()))
         print(
@@ -330,6 +336,7 @@ def _cmd_report(args: argparse.Namespace) -> int:
         or agg.stale_only
         or agg.stale_only_models
         or agg.uneven
+        or agg.unrun_cases
         or agg.unrecovered_errors
     )
     return 1 if incomplete else 0
@@ -457,6 +464,10 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_status(args)
         if args.command == "lint-cases":
             return _cmd_lint(args)
+    except CorruptMeta as exc:
+        # 利用者が meta.json を直すか消すまで進めない。終了コード 1 は未完の結果と同じ扱い
+        print(f"エラー: {exc}", file=sys.stderr)
+        return 1
     except (
         CaseError,
         OllamaError,

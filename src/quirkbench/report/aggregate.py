@@ -106,6 +106,14 @@ class UnevenCase:
     n_by_model: dict[str, int]
 
 
+@dataclass(frozen=True)
+class UnrunCase:
+    """`meta.json` に記録された対象のケースで、対象モデルの生成が 1 件も無いもの。"""
+
+    case_id: str
+    models: list[str]
+
+
 @dataclass
 class Aggregation:
     run_id: str
@@ -140,6 +148,12 @@ class Aggregation:
     #: 件数がモデル間で揃っていないケース（ケース名順）。残差は「そのケースに居るモデルだけ」で
     #: 平均を取るので、件数の差は集計値からは見えない。集計値は変えず、名指しだけする
     uneven: list[UnevenCase] = field(default_factory=list)
+    #: `qb run` が対象として記録したケース（`meta.json` の `case_ids`）のうち、現行の対象モデルの
+    #: 成功した生成が 1 件も無いモデルがあるもの（ケース名順）。途中で止まった run が、
+    #: 生成の行が 1 件も無いので他のどの検査にも現れない形を拾う。**他の検査が名指しする分は
+    #: 入れない**（`stale_only`・`stale_only_models`・`uneven`・失敗行のある組）。
+    #: `case_ids` の無い古い run では空
+    unrun_cases: list[UnrunCase] = field(default_factory=list)
     total_generations: int = 0
     generation_errors: int = 0
     ollama_version: str = ""
@@ -248,6 +262,54 @@ def _count_unrecovered(
         if key not in succeeded:
             pending.add(key)
     return len(pending) + unkeyed
+
+
+def _unrun_cases(
+    recorded: Any,
+    by_id: dict[str, Case],
+    intended: set[str],
+    generations: dict[str, dict[str, Any]],
+    raw: list[dict[str, Any]],
+    *,
+    skip_cases: set[str],
+    skip_models: set[str],
+    skip_pairs: set[tuple[str, str]],
+) -> list[UnrunCase]:
+    """記録されたケースのうち、対象モデルの成功した生成が 1 件も無い組を持つもの。
+
+    既存の検査と重ねない。**ケース × モデルの組**単位で、次のものは数えない:
+
+    - ``skip_cases``（`stale_only`）が名指ししたケース
+    - ``skip_pairs``（`uneven`）が件数を示した組。`uneven` の `n_by_model` に載るのは
+      **どこかに生成があるモデル**だけなので、ケース単位で除くと、1 件も生成の無いモデルの
+      欠落がどの警告にも出なくなる
+    - ``skip_models``（`stale_only_models`）が名指ししたモデル
+    - 現行の定義で作った**失敗行**がある組（`unrecovered_errors` が数える）
+
+    ``case_ids`` が無い（古い run）か、リストでなければ検査しない。
+    """
+    if not isinstance(recorded, list) or not intended:
+        return []
+    have = {(str(g.get("case_id")), str(g.get("model"))) for g in generations.values()}
+    failed = {
+        (str(r.get("case_id")), str(r.get("model")))
+        for r in raw
+        if r.get("error") and not is_stale(r, by_id)
+    }
+    out: list[UnrunCase] = []
+    for case_id in sorted({str(c) for c in recorded}):
+        if case_id not in by_id or case_id in skip_cases:
+            continue
+        missing = sorted(
+            m
+            for m in intended - skip_models
+            if (case_id, m) not in have
+            and (case_id, m) not in failed
+            and (case_id, m) not in skip_pairs
+        )
+        if missing:
+            out.append(UnrunCase(case_id, missing))
+    return out
 
 
 def _check_consistency(generations: dict[str, dict[str, Any]]) -> str:
@@ -432,6 +494,17 @@ def aggregate(store: RunStore, cases: list[Case]) -> Aggregation:
         counts = {m: stat.n_by_model.get(m, 0) for m in models}
         if len(set(counts.values())) > 1:
             result.uneven.append(UnevenCase(stat.case_id, counts))
+
+    result.unrun_cases = _unrun_cases(
+        meta.get("case_ids"),
+        by_id,
+        intended,
+        generations,
+        raw,
+        skip_cases=set(stale_only),
+        skip_models=set(stale_only_models),
+        skip_pairs={(u.case_id, m) for u in result.uneven for m in u.n_by_model},
+    )
 
     # --- 次元単位
     for dim in sorted({c.dim for c in result.cases}):
