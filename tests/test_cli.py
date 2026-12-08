@@ -712,3 +712,95 @@ def test_report_exits_0_when_complete(tmp_path):
     _write_profile_run(runs)
     cli.main(_score_argv(cases, runs))
     assert cli.main(_report_argv(cases, runs, out)) == 0
+
+
+# ------------------------------------------------ 壊れた meta / 中断した run (#12)
+
+CORRUPT_META = '{"run_id": "r", "mod'
+
+
+def test_run_reports_a_corrupt_meta_with_exit_1(workspace, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "Ollama", lambda host: FakeOllama())
+    meta = workspace / "runs" / "m" / "meta.json"
+    meta.parent.mkdir(parents=True)
+    meta.write_text(CORRUPT_META, encoding="utf-8")
+    assert cli.main(_argv(workspace, "--run", "m")) == 1
+    err = capsys.readouterr().err
+    assert str(meta) in err
+    assert "Traceback" not in err
+
+
+def test_score_reports_a_corrupt_meta_with_exit_1(tmp_path, capsys):
+    cases, runs = tmp_path / "cases", tmp_path / "runs"
+    _write_two_cases(cases)
+    _write_profile_run(runs)
+    # 実行採点も埋め込みも無いケースでは meta を読まないので、読む経路に乗せる
+    meta = runs / "r1" / "meta.json"
+    meta.write_text(CORRUPT_META, encoding="utf-8")
+    assert cli.main(["score", "--run", "r1", "--cases", str(cases), "--runs", str(runs)]) == 1
+    err = capsys.readouterr().err
+    assert str(meta) in err
+    assert "Traceback" not in err
+
+
+def test_report_reports_a_corrupt_meta_with_exit_1(tmp_path, capsys):
+    cases, runs, out = tmp_path / "cases", tmp_path / "runs", tmp_path / "reports"
+    _write_two_cases(cases)
+    _write_profile_run(runs)
+    meta = runs / "r1" / "meta.json"
+    meta.write_text(CORRUPT_META, encoding="utf-8")
+    assert cli.main(_report_argv(cases, runs, out)) == 1
+    err = capsys.readouterr().err
+    assert str(meta) in err
+    assert "Traceback" not in err
+
+
+def test_report_exits_1_when_a_recorded_case_was_never_generated(tmp_path, capsys):
+    cases, runs, out = tmp_path / "cases", tmp_path / "runs", tmp_path / "reports"
+    _write_two_cases(cases)
+    _write_profile_run(runs)
+    cli.main(_score_argv(cases, runs))
+    capsys.readouterr()
+    store = RunStore(runs, "r1")
+    store.write_meta({"models": {"m-a": {}, "m-b": {}}, "case_ids": ["c1", "c2", "c3"]})
+    # c3 は定義があるが 1 件も生成されていない
+    _write_case_file(cases, "c3")
+
+    assert cli.main(_report_argv(cases, runs, out)) == 1
+    err = capsys.readouterr().err
+    assert "c3" in err
+    assert "1 件も生成されていない" in err
+    assert "`c3`" in (out / "r1" / "report.md").read_text(encoding="utf-8")
+
+
+def test_report_exits_0_for_an_old_run_without_case_ids(tmp_path, capsys):
+    cases, runs, out = tmp_path / "cases", tmp_path / "runs", tmp_path / "reports"
+    _write_two_cases(cases)
+    _write_profile_run(runs)
+    cli.main(_score_argv(cases, runs))
+    RunStore(runs, "r1").write_meta({"models": {"m-a": {}, "m-b": {}}})
+    _write_case_file(cases, "c3")
+    capsys.readouterr()
+    assert cli.main(_report_argv(cases, runs, out)) == 0
+
+
+def _write_case_file(cases: Path, case_id: str) -> None:
+    (cases / f"{case_id}.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "id": case_id,
+                "dim": "instruct",
+                "task": "t",
+                "lang": "ja",
+                "prompt": f"p-{case_id}",
+                "failure": {"format": "json"},
+                "score": {
+                    "kind": "json_schema",
+                    "schema": {"type": "object"},
+                    "expect": {"age": 42},
+                },
+            },
+            allow_unicode=True,
+        ),
+        encoding="utf-8",
+    )

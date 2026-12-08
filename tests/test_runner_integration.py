@@ -200,3 +200,62 @@ def test_prompt_too_long_becomes_context_overflow_without_a_row(tmp_path: Path):
     assert not any(
         p.read_text().strip() for p in tmp_path.rglob("generations.jsonl") if p.is_file()
     )
+
+
+def test_run_records_the_target_case_ids_and_overwrites_them(tmp_path: Path):
+    """中断した run を `qb report` で検出するための、対象ケースの記録（#12）。"""
+    other = parse_case(
+        {
+            "id": "b",
+            "dim": "reason",
+            "task": "t",
+            "lang": "ja",
+            "prompt": "q",
+            "score": {"kind": "exact"},
+        },
+        Path("b.yaml"),
+    )
+    with RunStore(tmp_path, "r") as store:
+        run(
+            store=store,
+            client=FakeOllama(),
+            cases=[other, CASE],
+            models=["m"],
+            repeats=1,
+            report=lambda _m: None,
+        )
+        assert store.read_meta()["case_ids"] == ["a", "b"]
+        run(
+            store=store,
+            client=FakeOllama(),
+            cases=[CASE],
+            models=["m"],
+            repeats=1,
+            report=lambda _m: None,
+        )
+        assert store.read_meta()["case_ids"] == ["a"]
+
+
+def test_run_records_the_plan_before_asking_the_server(tmp_path: Path):
+    """対象の記録は、モデル情報の取得より**前**に書く（#12）。
+
+    取得の待ちで止まると、後ろで書く形では記録が残らず、`qb report` が中断に気づけない。
+    """
+
+    class Interrupted(FakeOllama):
+        def model_info(self, model: str):
+            raise KeyboardInterrupt
+
+    with RunStore(tmp_path, "r") as store:
+        with pytest.raises(KeyboardInterrupt):
+            run(
+                store=store,
+                client=Interrupted(),
+                cases=[CASE],
+                models=["m", "n"],
+                repeats=1,
+                report=lambda _m: None,
+            )
+        meta = store.read_meta()
+        assert meta["case_ids"] == ["a"]
+        assert sorted(meta["models"]) == ["m", "n"]

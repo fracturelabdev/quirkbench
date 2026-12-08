@@ -1,10 +1,12 @@
 """永続化と resume。壊れた行の扱いが要点。"""
 
+import os
 from pathlib import Path
 
 import pytest
 
-from quirkbench.store import RunLocked, RunStore, read_jsonl
+from quirkbench import store as store_mod
+from quirkbench.store import RunLocked, RunStore, StoreError, read_jsonl
 
 
 def _row(**overrides):
@@ -155,3 +157,114 @@ def test_rows_missing_key_fields_are_counted_not_silently_skipped(tmp_path):
     assert len(found) == 1
     assert report.missing_fields == 1
     assert report.has_warning
+
+
+# ------------------------------------------------- 書きかけの行への追記 (#12)
+
+
+def test_append_after_a_partial_line_closes_it_first(tmp_path: Path):
+    """書きかけの末尾に続けて書くと、新しい行が書きかけの行に飲まれて失われる。"""
+    with RunStore(tmp_path, "r") as store:
+        store.append_generation({"a": 1})
+        path = store.dir / "generations.jsonl"
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write('{"a": 2, "resp')
+        store.append_generation({"a": 3})
+        rows, report = store.generations()
+    assert rows == [{"a": 1}, {"a": 3}]
+    assert report.corrupt_middle == 1
+    assert not report.corrupt_tail
+
+
+def test_append_does_not_add_a_blank_line_after_a_clean_line(tmp_path: Path):
+    with RunStore(tmp_path, "r") as store:
+        store.append_generation({"a": 1})
+        store.append_generation({"a": 2})
+        text = (store.dir / "generations.jsonl").read_text(encoding="utf-8")
+    assert text.count("\n") == 2
+    assert "\n\n" not in text
+
+
+def test_append_to_an_empty_file_adds_no_leading_newline(tmp_path: Path):
+    with RunStore(tmp_path, "r") as store:
+        (store.dir / "generations.jsonl").write_text("", encoding="utf-8")
+        store.append_generation({"a": 1})
+        text = (store.dir / "generations.jsonl").read_text(encoding="utf-8")
+    assert text.startswith("{")
+
+
+# ------------------------------------------------------- 辞書でない行 (#12)
+
+
+@pytest.mark.parametrize("bad", ["123", "[1]", '"x"', "null"])
+def test_a_non_dict_row_is_a_corrupt_middle_line(tmp_path: Path, bad: str):
+    path = tmp_path / "x.jsonl"
+    path.write_text(f'{{"a": 1}}\n{bad}\n{{"a": 2}}\n', encoding="utf-8")
+    rows, report = read_jsonl(path)
+    assert rows == [{"a": 1}, {"a": 2}]
+    assert report.corrupt_middle == 1
+    assert not report.corrupt_tail
+
+
+@pytest.mark.parametrize("bad", ["123", "[1]", '"x"', "null"])
+def test_a_non_dict_row_at_the_end_is_a_corrupt_tail(tmp_path: Path, bad: str):
+    path = tmp_path / "x.jsonl"
+    path.write_text(f'{{"a": 1}}\n{bad}\n', encoding="utf-8")
+    rows, report = read_jsonl(path)
+    assert rows == [{"a": 1}]
+    assert report.corrupt_tail
+    assert report.corrupt_middle == 0
+
+
+# ------------------------------------------------------------ meta (#12)
+
+
+def test_write_meta_replaces_atomically_and_syncs(tmp_path: Path, monkeypatch):
+    synced: list[int] = []
+    real = os.fsync
+    monkeypatch.setattr(store_mod.os, "fsync", lambda fd: (synced.append(fd), real(fd))[1])
+    with RunStore(tmp_path, "r") as store:
+        store.write_meta({"a": 1})
+        assert store.read_meta() == {"a": 1}
+        assert synced
+        assert [p.name for p in store.dir.iterdir() if p.name != ".lock"] == ["meta.json"]
+
+
+def test_write_meta_goes_through_os_replace(tmp_path: Path, monkeypatch):
+    calls: list[tuple[str, str]] = []
+    real = os.replace
+    monkeypatch.setattr(
+        store_mod.os, "replace", lambda a, b: (calls.append((str(a), str(b))), real(a, b))[1]
+    )
+    with RunStore(tmp_path, "r") as store:
+        store.write_meta({"a": 1})
+    assert len(calls) == 1
+    assert calls[0][1].endswith("meta.json")
+    assert Path(calls[0][0]).parent == Path(calls[0][1]).parent
+
+
+@pytest.mark.parametrize("target", ["fsync", "replace"])
+def test_write_meta_failure_keeps_the_original_and_removes_the_temp_file(
+    tmp_path: Path, monkeypatch, target: str
+):
+    with RunStore(tmp_path, "r") as store:
+        store.write_meta({"a": 1})
+
+        def boom(*_a, **_k):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(store_mod.os, target, boom)
+        with pytest.raises(OSError):
+            store.write_meta({"a": 2})
+        monkeypatch.undo()
+        assert store.read_meta() == {"a": 1}
+        assert [p.name for p in store.dir.iterdir() if p.name != ".lock"] == ["meta.json"]
+
+
+@pytest.mark.parametrize("text", ['{"run_id": "r", "mod', "[1]", "123", "null"])
+def test_a_corrupt_meta_is_a_store_error_naming_the_file(tmp_path: Path, text: str):
+    with RunStore(tmp_path, "r") as store:
+        (store.dir / "meta.json").write_text(text, encoding="utf-8")
+        with pytest.raises(StoreError) as exc:
+            store.read_meta()
+    assert str(store.dir / "meta.json") in str(exc.value)

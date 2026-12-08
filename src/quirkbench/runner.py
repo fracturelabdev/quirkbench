@@ -109,7 +109,20 @@ def run(
     if unreliable:
         report(f"警告: {unreliable}")
 
-    meta = store.read_meta()
+    previous_meta = store.read_meta()
+    # **対象の記録は、サーバに問い合わせる前に書く。** モデル情報の取得の待ちで止まると、
+    # 後ろで書く形では記録が残らず、`qb report` が中断に気づけない。モデルの諸元は
+    # 分かっている分（前回の記録）だけを入れ、揃ってから下で上書きする
+    known_models = previous_meta.get("models") or {}
+    meta = {
+        **previous_meta,
+        "run_id": store.run_id,
+        "created_at": previous_meta.get("created_at") or now_iso(),
+        "models": {m: known_models.get(m, {}) for m in models},
+        # 中断した run を `qb report` で見つけるための、対象ケースの記録。毎回上書き
+        "case_ids": sorted({case.id for case in cases}),
+    }
+    store.write_meta(meta)
     known_digests: dict[str, str] = dict(meta.get("model_digests") or {})
 
     infos: dict[str, ModelInfo] = {}
@@ -131,8 +144,6 @@ def run(
     store.write_meta(
         {
             **meta,
-            "run_id": store.run_id,
-            "created_at": meta.get("created_at") or now_iso(),
             "updated_at": now_iso(),
             "ollama_version": ollama_version,
             "host": host_info(),

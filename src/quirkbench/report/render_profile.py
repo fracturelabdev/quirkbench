@@ -75,6 +75,14 @@ def render(agg: Aggregation) -> str:
         out.append(
             f"  - うち、現行の定義で作った生成が 1 件も無いモデル: {listed}（集計に出ていない）"
         )
+    if agg.unrun_cases:
+        out.append(
+            "- 記録された対象のケースで、対象モデルの生成が 1 件も無いもの"
+            "（`qb run` が途中で止まった）:"
+        )
+        for item in agg.unrun_cases:
+            listed = ", ".join(f"`{m}`" for m in item.models)
+            out.append(f"  - `{item.case_id}`: {listed}")
     out.append(f"- ケース定義に無い生成: **{agg.undefined}** 件。集計から除いた")
     out.append("")
     out += _profile_table(agg, names)

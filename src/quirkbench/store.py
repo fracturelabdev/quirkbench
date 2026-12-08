@@ -15,6 +15,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,10 @@ _UNRELIABLE_FS_MARKERS = ("/Library/Mobile Documents/", "/Volumes/")
 
 class StoreError(RuntimeError):
     pass
+
+
+class CorruptMeta(StoreError):
+    """``meta.json`` が JSON として読めない、または辞書でない。メッセージにパスを含む。"""
 
 
 class RunLocked(StoreError):
@@ -76,13 +81,30 @@ def read_jsonl(path: Path) -> tuple[list[dict[str, Any]], ReadReport]:
             continue
         report.total += 1
         try:
-            rows.append(json.loads(line))
+            row = json.loads(line)
         except json.JSONDecodeError:
-            if index == last_index:
-                report.corrupt_tail = True
-            else:
-                report.corrupt_middle += 1
+            row = None
+        # JSON として読めても辞書でない行（`123` など）は、キーを引けないので壊れた行と同じ
+        if isinstance(row, dict):
+            rows.append(row)
+        elif index == last_index:
+            report.corrupt_tail = True
+        else:
+            report.corrupt_middle += 1
     return rows, report
+
+
+def _ends_mid_line(path: Path) -> bool:
+    """ファイルが空でなく、末尾が改行で終わっていない。"""
+    try:
+        with open(path, "rb") as handle:
+            size = handle.seek(0, os.SEEK_END)
+            if size == 0:
+                return False
+            handle.seek(size - 1)
+            return handle.read(1) != b"\n"
+    except FileNotFoundError:
+        return False
 
 
 class RunStore:
@@ -139,7 +161,12 @@ class RunStore:
         「電源断で数時間分が消える」ほうの損失が大きい。
         """
         line = json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n"
-        with open(self.dir / name, "a", encoding="utf-8") as handle:
+        path = self.dir / name
+        with open(path, "a", encoding="utf-8") as handle:
+            # kill された書きかけの行（改行なし）に続けて書くと、新しい行が飲まれて失われる。
+            # 末尾 1 バイトだけ見て、改行で閉じてから書く
+            if _ends_mid_line(path):
+                line = "\n" + line
             handle.write(line)
             handle.flush()
             os.fsync(handle.fileno())
@@ -209,14 +236,31 @@ class RunStore:
         self._seen_prompts.add(prompt_hash)
 
     def write_meta(self, meta: dict[str, Any]) -> None:
+        """同じディレクトリの一時ファイルに書いて置き換える。途中で止まっても元が残る。"""
         path = self.dir / META
-        path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        text = json.dumps(meta, ensure_ascii=False, indent=2) + "\n"
+        fd, tmp_name = tempfile.mkstemp(dir=self.dir, prefix=f".{META}.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp_name, path)
+        except BaseException:
+            Path(tmp_name).unlink(missing_ok=True)
+            raise
 
     def read_meta(self) -> dict[str, Any]:
         path = self.dir / META
         if not path.exists():
             return {}
-        return json.loads(path.read_text(encoding="utf-8"))
+        try:
+            meta = json.loads(path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise CorruptMeta(f"{path} が壊れていて読めない（{exc}）") from exc
+        if not isinstance(meta, dict):
+            raise CorruptMeta(f"{path} が辞書ではない（{type(meta).__name__}）")
+        return meta
 
     # ---------------------------------------------------------------- 読み
 

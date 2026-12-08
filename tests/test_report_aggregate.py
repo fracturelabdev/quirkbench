@@ -943,3 +943,93 @@ def test_uneven_names_cases_where_counts_differ(tmp_path) -> None:
 def test_uneven_is_empty_when_counts_match(tmp_path) -> None:
     store = build(tmp_path, [("m1", "a", 1, 1.0), ("m2", "a", 1, 0.0)])
     assert aggregate(store, cases_for(["a"])).uneven == []
+
+
+# ----------------------------------- 1 件も生成されなかったケース (#12)
+
+
+def _meta(store, *, models, case_ids=None):
+    meta = {"models": {m: {} for m in models}}
+    if case_ids is not None:
+        meta["case_ids"] = case_ids
+    store.write_meta(meta)
+
+
+def test_unrun_names_a_case_with_no_generation_from_a_target_model(tmp_path) -> None:
+    store = build(tmp_path, [("m1", "a", 1, 1.0), ("m2", "a", 1, 0.0)])
+    _meta(store, models=["m1", "m2"], case_ids=["a", "b"])
+    agg = aggregate(store, cases_for(["a", "b"]))
+    assert [(u.case_id, u.models) for u in agg.unrun_cases] == [("b", ["m1", "m2"])]
+
+
+def test_unrun_names_only_the_models_that_lack_the_case(tmp_path) -> None:
+    store = build(tmp_path, [("m1", "a", 1, 1.0), ("m2", "a", 1, 0.0), ("m1", "b", 1, 1.0)])
+    _meta(store, models=["m1", "m2"], case_ids=["a", "b"])
+    agg = aggregate(store, cases_for(["a", "b"]))
+    # b は m2 が欠ける。uneven が既に名指しするので unrun には出さない（二重報告しない）
+    assert [u.case_id for u in agg.uneven] == ["b"]
+    assert agg.unrun_cases == []
+
+
+def test_unrun_names_a_model_that_uneven_does_not_show(tmp_path) -> None:
+    """`uneven` が名指しするのは**どこかに生成があるモデル**だけ。1 件も生成の無いモデルは
+    `n_by_model` に現れないので、同じケースが `uneven` に出ていても `unrun` が名指しする。
+    """
+    store = build(tmp_path, [("m1", "a", 1, 1.0), ("m1", "a", 2, 0.0), ("m2", "a", 1, 0.5)])
+    _meta(store, models=["m1", "m2", "m3"], case_ids=["a"])
+    agg = aggregate(store, cases_for(["a"]))
+    assert {u.case_id: u.n_by_model for u in agg.uneven} == {"a": {"m1": 2, "m2": 1}}
+    assert [(u.case_id, u.models) for u in agg.unrun_cases] == [("a", ["m3"])]
+
+
+def test_unrun_is_skipped_without_recorded_case_ids(tmp_path) -> None:
+    store = build(tmp_path, [("m1", "a", 1, 1.0), ("m2", "a", 1, 0.0)])
+    _meta(store, models=["m1", "m2"])
+    assert aggregate(store, cases_for(["a", "b"])).unrun_cases == []
+
+
+def test_unrun_ignores_recorded_cases_missing_from_the_definitions(tmp_path) -> None:
+    store = build(tmp_path, [("m1", "a", 1, 1.0)])
+    _meta(store, models=["m1"], case_ids=["a", "gone"])
+    assert aggregate(store, cases_for(["a"])).unrun_cases == []
+
+
+def test_unrun_does_not_repeat_what_stale_only_already_names(tmp_path) -> None:
+    store = build(tmp_path, [("m1", "a", 1, 1.0), ("m1", "b", 1, 1.0)])
+    _meta(store, models=["m1"], case_ids=["a", "b"])
+    cases = cases_for(["a", "b"])
+    path = store.dir / "generations.jsonl"
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    for row in rows:
+        row["prompt_hash"] = "OLD" if row["case_id"] == "b" else cases[0].prompt_hash
+        row["options_hash"] = cases[0].options_hash
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    agg = aggregate(store, cases)
+    assert agg.stale_only == ["b"]
+    assert agg.unrun_cases == []
+
+
+def test_unrun_does_not_repeat_unrecovered_errors(tmp_path) -> None:
+    store = build(tmp_path, [("m1", "a", 1, 1.0)])
+    cases = cases_for(["a", "b"])
+    store.append_generation(_error_row("e1", cases[1]))
+    _meta(store, models=["m1"], case_ids=["a", "b"])
+    agg = aggregate(store, cases)
+    assert agg.unrecovered_errors == 1
+    assert agg.unrun_cases == []
+
+
+def test_unrun_does_not_repeat_a_model_stale_only_models_names(tmp_path) -> None:
+    """列ごと消えたモデルは `stale_only_models` が名指しする。全ケースに並べ直さない。"""
+    store = build(tmp_path, [("m1", "a", 1, 1.0), ("m2", "a", 1, 0.0)])
+    _meta(store, models=["m1", "m2"], case_ids=["a"])
+    cases = cases_for(["a"])
+    path = store.dir / "generations.jsonl"
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    for row in rows:
+        row["prompt_hash"] = "OLD" if row["model"] == "m2" else cases[0].prompt_hash
+        row["options_hash"] = cases[0].options_hash
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    agg = aggregate(store, cases)
+    assert agg.stale_only_models == ["m2"]
+    assert agg.unrun_cases == []
