@@ -338,7 +338,7 @@ uv run qb score --run s4 --dims ideate
 | `reports/<run>/compare.md` | 同一 seed の生出力を並べた比較ビュー |
 | `reports/<run>/stability.md` | ケースを 1 件抜いたときに `z` がどこまで動くか（`qb stability`） |
 | `reports/<run>/gate-audit.md` | `ideate` の脱線ゲートが分離できているか（`qb gate-audit`） |
-| `meta.json` | モデルの digest、Ollama のバージョン、マシンの諸元、直近の `qb run` の対象ケース ID（`case_ids`）。壊れていると `qb run`・`qb score`・`qb report` はパスを示して終了コード 1 で止まる。`qb report` は、`case_ids` のうち対象モデルの生成が 1 件も無いケースを名指しして終了コード 1 にする |
+| `meta.json` | モデルの digest、Ollama のバージョン、マシンの諸元、直近の `qb run` の対象ケース ID（`case_ids`）。壊れていると `qb run`・`qb score`・`qb report` はパスを示して終了コード 1 で止まる。`qb report` と `qb stability` は、`case_ids` のうち対象モデルの生成が 1 件も無いケースを名指しして終了コード 1 にする。`qb score` は 1 件も採点しなかった回に、記録済みの `canary_verdict`・`embed_model` などを書き換えない |
 
 採点を生成と別ファイルにしているのは、**採点器を直したときに数時間分の生成を捨てずに
 採点だけやり直せる**ようにするため。

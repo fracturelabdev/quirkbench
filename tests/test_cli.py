@@ -1099,6 +1099,69 @@ def test_score_ideate_records_the_embedder_in_meta(tmp_path, monkeypatch, capsys
     assert "採点済みスキップ 1" in capsys.readouterr().out
 
 
+def test_score_that_scored_nothing_keeps_the_recorded_embedder_and_canary(
+    tmp_path, monkeypatch, capsys
+):
+    """**1 件も採点しなかった回は、記録済みの測定条件を別の値で上書きしない。**"""
+    cases, runs = tmp_path / "cases", tmp_path / "runs"
+    _ideate_yaml(cases, "ideate-a-ja", "a", "ja", "お題A")
+    _write_rows(runs, "r1", [("ideate-a-ja", _numbered("あさ", "いち", "うみ"))])
+    monkeypatch.setattr(cli, "Ollama", lambda host: _EmbedClient())
+    base = ["score", "--run", "r1", "--cases", str(cases), "--runs", str(runs)]
+    assert cli.main([*base, "--embed-model", "emb"]) == 0
+    store = RunStore(runs, "r1")
+    meta = store.read_meta()
+    meta["canary_verdict"] = "pass"
+    store.write_meta(meta)
+    before = store.read_meta()
+
+    # 全部採点済みなので 0 件。別の埋め込みモデルを指定しても meta は動かない
+    assert cli.main([*base, "--embed-model", "other"]) == 0
+    assert "採点 0" in capsys.readouterr().out
+    after = store.read_meta()
+    assert after["embed_model"] == "emb:latest"
+    assert after["canary_verdict"] == "pass"
+    assert after == before
+
+
+def test_score_that_scored_nothing_keeps_the_recorded_sandbox_fields(tmp_path, monkeypatch):
+    argv, runs, _ = _score_code_gen(tmp_path, monkeypatch, unsafe=True)
+    store = RunStore(runs, "r1")
+    recorded = {
+        "canary_verdict": "pass",
+        "sandbox_applied": True,
+        "runner_fingerprint": "old-fp",
+    }
+    store.write_meta(dict(recorded))
+    assert cli.main(argv) == 0  # scored == 0
+    meta = store.read_meta()
+    assert {k: meta[k] for k in recorded} == recorded
+
+
+def test_score_that_scored_nothing_does_not_mix_old_and_new_within_a_group(tmp_path, monkeypatch):
+    """組の一部だけが記録済みのとき、欠けた項目を今回の値で補わない（新旧が混ざるため）。"""
+    argv, runs, _ = _score_code_gen(tmp_path, monkeypatch, unsafe=True)
+    RunStore(runs, "r1").write_meta({"canary_verdict": "pass"})
+    assert cli.main(argv) == 0
+    meta = RunStore(runs, "r1").read_meta()
+    assert meta == {"canary_verdict": "pass"}
+
+
+def test_score_that_scored_nothing_still_writes_a_group_that_is_wholly_missing(
+    tmp_path, monkeypatch
+):
+    """別の組（埋め込み）だけが記録済みなら、実行器の組は丸ごと書く。"""
+    argv, runs, _ = _score_code_gen(tmp_path, monkeypatch, unsafe=True)
+    RunStore(runs, "r1").write_meta({"embed_model": "old:latest"})
+    assert cli.main(argv) == 0
+    meta = RunStore(runs, "r1").read_meta()
+    assert meta["embed_model"] == "old:latest"
+    assert meta["canary_verdict"] == "skipped(unsafe)"
+    assert meta["sandbox_applied"] is False
+    assert len(meta["runner_fingerprint"]) > 0
+    assert "embedder_fingerprint" not in meta
+
+
 # ------------------------------------------------------------- qb stability
 
 
@@ -1304,3 +1367,46 @@ def test_keyboard_interrupt_in_resumable_commands_exits_130_with_resume_hint(
 
 def _raise_interrupt(_args):
     raise KeyboardInterrupt
+
+
+def _stability_argv(cases: Path, runs: Path, out: Path) -> list[str]:
+    return [
+        "stability",
+        "--run",
+        "r1",
+        "--cases",
+        str(cases),
+        "--runs",
+        str(runs),
+        "--out",
+        str(out),
+    ]
+
+
+def test_stability_exits_1_and_names_a_case_that_was_never_generated(tmp_path, capsys):
+    cases, runs, out = tmp_path / "cases", tmp_path / "runs", tmp_path / "reports"
+    _write_two_cases(cases)
+    _write_profile_run(runs)
+    cli.main(_score_argv(cases, runs))
+    RunStore(runs, "r1").write_meta(
+        {"models": {"m-a": {}, "m-b": {}}, "case_ids": ["c1", "c2", "c3"]}
+    )
+    _write_case_file(cases, "c3")
+    capsys.readouterr()
+
+    assert cli.main(_stability_argv(cases, runs, out)) == 1
+    err = capsys.readouterr().err
+    assert "c3" in err
+    assert "1 件も生成されていない" in err
+    assert (out / "r1" / "stability.md").exists()
+
+
+def test_stability_exits_0_when_every_recorded_case_was_generated(tmp_path, capsys):
+    cases, runs, out = tmp_path / "cases", tmp_path / "runs", tmp_path / "reports"
+    _write_two_cases(cases)
+    _write_profile_run(runs)
+    cli.main(_score_argv(cases, runs))
+    RunStore(runs, "r1").write_meta({"models": {"m-a": {}, "m-b": {}}, "case_ids": ["c1", "c2"]})
+    capsys.readouterr()
+    assert cli.main(_stability_argv(cases, runs, out)) == 0
+    assert "1 件も生成されていない" not in capsys.readouterr().err

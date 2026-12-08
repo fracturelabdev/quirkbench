@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 
 from ..cases import Case
 from ..store import RunStore
-from .aggregate import Aggregation, aggregate
+from .aggregate import Aggregation, UnrunCase, aggregate
 
 #: jackknife に最低限要る**観測**数。1 件だと抜いた時点で次元が消える
 MIN_TASKS_FOR_JACKKNIFE = 2
@@ -174,12 +174,16 @@ class Stability:
     #: 未観測 / 独立した観測が 1 件 / 次元内の σ が 0 / 複製が揃わない。
     #: **1 通りしか書かないと、他の 3 つを説明したことにならない**
     skipped: list[str] = field(default_factory=list)
+    #: 記録された対象のうち、1 件も生成されていないケース × モデル。**集計から黙って抜ける**ので
+    #: 呼び出し側が警告にできるよう `aggregate` の値をそのまま持つ
+    unrun_cases: list[UnrunCase] = field(default_factory=list)
 
 
 def stability(store: RunStore, cases: list[Case]) -> Stability:
     full = aggregate(store, cases)
     result = Stability(run_id=store.run_id, models=list(full.models))
     result.case_spreads = _case_spreads(full, cases)
+    result.unrun_cases = list(full.unrun_cases)
 
     by_dim: dict[str, list[Case]] = {}
     for case in cases:
