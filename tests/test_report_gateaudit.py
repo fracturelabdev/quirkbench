@@ -14,12 +14,16 @@ from typing import ClassVar
 import pytest
 
 from quirkbench.cases import parse_case
+from quirkbench.report import render_gateaudit
 from quirkbench.report.gateaudit import (
     FALSE_REJECT_TARGET,
+    CaseGate,
+    GateAudit,
     auc,
     gate_audit,
     operating_point,
 )
+from quirkbench.scorers.ideate import OFFTOPIC_THRESHOLD
 from quirkbench.store import RunStore
 
 
@@ -295,3 +299,131 @@ class TestGateAuditStale:
         assert target.positives == 3
         other = next(c for c in result.cases if c.case_id == "ideate-b-ja")
         assert other.controls == 3
+
+
+# --------------------------------------------------------------- 描画（render_gateaudit）
+
+NAN = math.nan
+
+
+def gate_row(case_id: str = "ideate-a-ja", **overrides) -> CaseGate:
+    base = {
+        "case_id": case_id,
+        "dim": "ideate",
+        "task": "a",
+        "lang": "ja",
+        "positives": 20,
+        "controls": 40,
+        "control_cases": ("ideate-b-ja",),
+        "auc": 0.91234,
+        "threshold": 0.4312,
+        "control_leak": 0.125,
+        "rejected": 1,
+        "current_reject_rate": 0.05,
+        "why_not": None,
+    }
+    base.update(overrides)
+    return CaseGate(**base)
+
+
+def unmeasured_row(case_id: str, why: str) -> CaseGate:
+    return gate_row(
+        case_id,
+        positives=0,
+        controls=0,
+        control_cases=(),
+        auc=NAN,
+        threshold=NAN,
+        control_leak=NAN,
+        rejected=0,
+        current_reject_rate=NAN,
+        why_not=why,
+    )
+
+
+def table_lines(md: str) -> list[str]:
+    return [line for line in md.splitlines() if line.startswith("|")]
+
+
+class TestRender:
+    def test_空の入力でも見出しと表の枠だけは出る(self) -> None:
+        md = render_gateaudit.render(GateAudit(run_id="r9"))
+        assert md.startswith("# 脱線ゲートの検査 — run `r9`\n")
+        assert md.endswith("\n")
+        rows = table_lines(md)
+        assert len(rows) == 2  # 見出し行と区切り行だけ。データ行は無い
+        assert rows[1] == "| " + " | ".join(["---"] * 8) + " |"
+        assert "## 測っていないもの" not in md
+
+    def test_見出し行は現行の閾値を載せる(self) -> None:
+        header = table_lines(render_gateaudit.render(GateAudit(run_id="r")))[0]
+        assert header == (
+            "| ケース | 言語 | 正例 | 対照 | `AUC` | 運用点 | 見逃し | "
+            f"現行の誤除外（閾値 {OFFTOPIC_THRESHOLD}） |"
+        )
+
+    def test_閾値は審査対象の値を使う(self) -> None:
+        header = table_lines(render_gateaudit.render(GateAudit(run_id="r", threshold_in_use=0.25)))[
+            0
+        ]
+        assert header.endswith("現行の誤除外（閾値 0.25） |")
+
+    def test_1件の行は列ごとに丸めて並ぶ(self) -> None:
+        md = render_gateaudit.render(GateAudit(run_id="r", cases=[gate_row()]))
+        rows = table_lines(md)
+        assert len(rows) == 3
+        # AUC と運用点は小数 3 桁、割合は小数 1 桁の %
+        assert rows[2] == "| `ideate-a-ja` | ja | 20 | 40 | 0.912 | 0.431 | 12.5% | 5.0% |"
+        assert "## 測っていないもの" not in md
+
+    def test_複数件は与えた順に並び_合計行と順位列を置かない(self) -> None:
+        cases = [
+            gate_row("ideate-z-ja"),
+            gate_row("ideate-a-ja"),
+            gate_row("ideate-m-en", lang="en"),
+        ]
+        rows = table_lines(render_gateaudit.render(GateAudit(run_id="r", cases=cases)))[2:]
+        assert [r.split(" | ")[0] for r in rows] == [
+            "| `ideate-z-ja`",
+            "| `ideate-a-ja`",
+            "| `ideate-m-en`",
+        ]
+        assert rows[2].split(" | ")[1] == "en"
+        assert all(r.count("|") == 9 for r in rows)  # 8 列。合計・順位の列は増えない
+
+    def test_欠けた値は_0_と書かずダッシュで出す(self) -> None:
+        row = unmeasured_row("ideate-c-en", "対照を作れない")
+        rows = table_lines(render_gateaudit.render(GateAudit(run_id="r", cases=[row])))
+        # 正例 0 は件数なので 0。対照 0 は「測っていない」なのでダッシュ。nan も全部ダッシュ
+        assert rows[2] == "| `ideate-c-en` | ja | 0 | — | — | — | — | — |"
+
+    def test_一部だけ欠けた行は欠けた欄だけがダッシュになる(self) -> None:
+        row = gate_row(auc=NAN, control_leak=NAN)
+        rows = table_lines(render_gateaudit.render(GateAudit(run_id="r", cases=[row])))
+        assert rows[2] == "| `ideate-a-ja` | ja | 20 | 40 | — | 0.431 | — | 5.0% |"
+
+    def test_値が_0_の割合と_AUC_はダッシュにしない(self) -> None:
+        row = gate_row(auc=0.0, control_leak=0.0, current_reject_rate=0.0, threshold=0.0)
+        rows = table_lines(render_gateaudit.render(GateAudit(run_id="r", cases=[row])))
+        assert rows[2] == "| `ideate-a-ja` | ja | 20 | 40 | 0.000 | 0.000 | 0.0% | 0.0% |"
+
+    def test_測っていないものは理由つきで節に並べる(self) -> None:
+        cases = [
+            gate_row("ideate-a-ja"),
+            unmeasured_row("ideate-c-en", "同じ言語に別の task が無い"),
+            unmeasured_row("ideate-d-en", "この run に採点済みの生成が無い"),
+        ]
+        md = render_gateaudit.render(GateAudit(run_id="r", cases=cases))
+        head, _, tail = md.partition("## 測っていないもの")
+        assert "- `ideate-c-en` — 同じ言語に別の task が無い" in tail
+        assert "- `ideate-d-en` — この run に採点済みの生成が無い" in tail
+        assert tail.index("ideate-c-en") < tail.index("ideate-d-en")
+        # 測れたケースは節に載せない。表には測れなかった行も載る（落とさない）
+        assert "ideate-a-ja" not in tail
+        assert len(table_lines(head)) == 5
+        assert md.endswith("\n")
+
+    def test_合否の線を引かないことを読み方に書く(self) -> None:
+        md = render_gateaudit.render(GateAudit(run_id="r"))
+        assert "合否の線は引いていない" in md
+        assert f"{FALSE_REJECT_TARGET:.0%}" in md
