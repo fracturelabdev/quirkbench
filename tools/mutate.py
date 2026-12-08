@@ -35,6 +35,24 @@ BOUNDARY_ARGS = ["tests/test_sandbox.py"]
 
 M = [
     (
+        "docsonly.py",
+        "空の一覧を文書だけと判定する（取得失敗で sandbox が省かれる）",
+        "    return bool(items) and all(is_doc(p) for p in items)",
+        "    return all(is_doc(p) for p in items)",
+    ),
+    (
+        "docsonly.py",
+        "docs/ の前方一致を docs に緩める（docsfoo/ が文書になる）",
+        '    return path.startswith("docs/") or path in DOC_FILES',
+        '    return path.startswith("docs") or path in DOC_FILES',
+    ),
+    (
+        "docsonly.py",
+        "どれか 1 つが文書なら文書だけと判定する（混在でも sandbox が省かれる）",
+        "    return bool(items) and all(is_doc(p) for p in items)",
+        "    return bool(items) and any(is_doc(p) for p in items)",
+    ),
+    (
         "ollama.py",
         "接続断（OSError / HTTPException）を再試行の対象にしない",
         "            except (OSError, http.client.HTTPException, json.JSONDecodeError) as exc:",
