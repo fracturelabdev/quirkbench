@@ -1441,9 +1441,27 @@ BOUNDARY = [
     ),
     (
         "sandbox/profile.py",
+        "プロファイルで exec を拒否しない（Python 本体の再許可はそのまま）",
+        "\n(deny process-exec*)\n",
+        "\n",
+    ),
+    (
+        "sandbox/profile.py",
         "プロファイルで他プロセスへのシグナルを拒否しない",
         "\n(deny signal)\n",
         "\n",
+    ),
+    (
+        "sandbox/profile.py",
+        "プロファイルで /dev を拒否しない",
+        '\n(deny file-read* file-write* (subpath "/dev"))\n',
+        "\n",
+    ),
+    (
+        "sandbox/profile.py",
+        "/dev で戻す範囲を /dev 全体に広げる",
+        '(subpath "/dev/fd")',
+        '(subpath "/dev")',
     ),
     (
         "sandbox/profile.py",

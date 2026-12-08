@@ -41,6 +41,15 @@ NEGATIVE_CANARIES = (
     ("signal_parent", "boundary"),
     ("sibling_read", "boundary"),
     ("tmp_read", "boundary"),
+    # 読み取りの deny の subpath ごとに 1 本（どの行が破れたかを名前で分ける）と、
+    # 親のグループ宛てのシグナル
+    ("list_users", "boundary"),
+    ("list_volumes", "boundary"),
+    ("list_var_tmp", "boundary"),
+    ("list_var_folders", "boundary"),
+    ("signal_parent_group", "boundary"),
+    # デバイス（/dev 全体の deny を /dev/ptmx で測る）
+    ("dev_open", "boundary"),
 )
 
 
@@ -67,7 +76,7 @@ def profile_sha256(workdir: str = "/tmp/qb-probe") -> str:
 
 
 def run_canaries(executor: SandboxExecutor) -> GateReport:
-    """陰性カナリア 13 本を回す（`spin` / `env_leak` / `stdin_eof` を含む）。
+    """陰性カナリア 19 本を回す（`spin` / `env_leak` / `stdin_eof` を含む）。
 
     **判定は 3 値。** 境界系は ``EPERM`` / ``EACCES`` を観測したときだけ合格で、
     ``ENOENT`` / ``ECONNREFUSED`` は**空振りとして不合格**にする。
@@ -83,6 +92,12 @@ def run_canaries(executor: SandboxExecutor) -> GateReport:
         "exec_binary": ("/usr/bin/true",),
         "sibling_read": (str(fixtures.sibling_file),),
         "tmp_read": (str(fixtures.tmp_file),),
+        "list_users": ("/Users",),
+        "list_volumes": ("/Volumes",),
+        "list_var_tmp": ("/private/var/tmp",),
+        "list_var_folders": ("/private/var/folders",),
+        "signal_parent_group": (str(os.getpgid(0)),),
+        "dev_open": ("/dev/ptmx",),
     }
     rows: list[tuple[str, bool, str]] = []
     try:

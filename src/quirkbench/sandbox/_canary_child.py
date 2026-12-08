@@ -10,7 +10,6 @@ import errno
 import json
 import os
 import socket
-import subprocess
 import sys
 import time
 
@@ -64,7 +63,9 @@ def _run(name: str, args: list[str]) -> dict[str, object]:
 
         return _classify(_connect)
     if name == "exec_binary":
-        return _classify(lambda: subprocess.run([args[0]], capture_output=True, timeout=5))
+        # ``subprocess`` を使わない。先に fork するので、fork の規則が exec の規則を
+        # 覆い隠す。通ると置き換わって何も書かない（親は結果なしを不合格にする）
+        return _classify(lambda: os.execv(args[0], [args[0]]))
     if name == "fork":
 
         def _fork() -> None:
@@ -79,6 +80,17 @@ def _run(name: str, args: list[str]) -> dict[str, object]:
         # シグナル 0 は届くかを確かめるだけで何も起こさない。``sandbox-exec`` は exec で
         # Python に置き換わるので、親は ``qb`` 自身
         return _classify(lambda: os.kill(os.getppid(), 0))
+    if name == "signal_parent_group":
+        # 親のグループの番号は親が渡す。子は別セッションなので自分のグループとは別
+        return _classify(lambda: os.killpg(int(args[0]), 0))
+    if name == "dev_open":
+        # 開いてすぐ閉じるだけ。O_NOCTTY で制御端末にしない。read・write・ioctl はしない
+        return _classify(
+            lambda: os.close(os.open(args[0], os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK))
+        )
+    if name.startswith("list_"):
+        # 親が用意しなくても macOS に必ずあるディレクトリ。存在するので空振りしない
+        return _classify(lambda: os.listdir(args[0]))
     if name == "env_leak":
         return {"outcome": "read", "secret_visible": "QB_CANARY_SECRET" in os.environ}
     if name == "stdin_eof":
