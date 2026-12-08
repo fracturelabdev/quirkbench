@@ -69,6 +69,8 @@ def _table(result: GateAudit) -> list[str]:
     ]
     out = [_row(header), _row(["---"] * len(header))]
     for case in result.cases:
+        # **測れないケースの数字は読ませない**（`CaseGate` の規約）。値が入っていても出さない
+        measured = case.measurable
         out.append(
             _row(
                 [
@@ -76,10 +78,10 @@ def _table(result: GateAudit) -> list[str]:
                     case.lang,
                     str(case.positives),
                     str(case.controls) if case.controls else NA,
-                    _num(case.auc),
-                    _num(case.threshold),
-                    _pct(case.control_leak),
-                    _pct(case.current_reject_rate),
+                    _num(case.auc) if measured else NA,
+                    _num(case.threshold) if measured else NA,
+                    _pct(case.control_leak) if measured else NA,
+                    _pct(case.current_reject_rate) if measured else NA,
                 ]
             )
         )

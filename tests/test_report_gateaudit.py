@@ -402,6 +402,15 @@ class TestRender:
         rows = table_lines(render_gateaudit.render(GateAudit(run_id="r", cases=[row])))
         assert rows[2] == "| `ideate-a-ja` | ja | 20 | 40 | — | 0.431 | — | 5.0% |"
 
+    def test_測れないケースは数値が残っていても数値列をダッシュにする(self) -> None:
+        # 正例が 1 件のケース。値が入っていても `measurable` が False なら読ませない
+        row = gate_row(positives=1, why_not="形態フィルタを通った案が 1 件しかない")
+        assert not row.measurable
+        md = render_gateaudit.render(GateAudit(run_id="r", cases=[row]))
+        assert table_lines(md)[2] == "| `ideate-a-ja` | ja | 1 | 40 | — | — | — | — |"
+        # 行は残り、測っていないものの節にも出る
+        assert "- `ideate-a-ja` — 形態フィルタを通った案が 1 件しかない" in md
+
     def test_値が_0_の割合と_AUC_はダッシュにしない(self) -> None:
         row = gate_row(auc=0.0, control_leak=0.0, current_reject_rate=0.0, threshold=0.0)
         rows = table_lines(render_gateaudit.render(GateAudit(run_id="r", cases=[row])))

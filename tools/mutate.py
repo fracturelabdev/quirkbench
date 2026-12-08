@@ -965,13 +965,13 @@ M += [
     (
         "cli.py",
         "qb report が生成されなかったケースだけでは失敗しない",
-        "        or agg.unrun_cases\n",
+        "        or unrun\n",
         "",
     ),
     (
         "cli.py",
         "qb report が生成されなかったケースを標準エラーに出さない",
-        "    for unrun in agg.unrun_cases:\n",
+        "    for unrun in unrun_cases:\n",
         "    for unrun in []:\n",
     ),
     (
@@ -1654,6 +1654,58 @@ BOUNDARY = [
         "プロファイルで /private/var/folders の読み取りを拒否しない",
         '\n    (subpath "/private/var/folders"))',
         ")",
+    ),
+]
+
+# --- Issue #26: 測っていない値や違う条件を結果に載せない
+M += [
+    (
+        "report/render_gateaudit.py",
+        "測れないケースでも数値列を出す",
+        "        measured = case.measurable\n",
+        "        measured = True\n",
+    ),
+    (
+        "cli.py",
+        "qb score: 1 件も採点しなくても記録済みの条件を上書きする",
+        "        if summary.scored == 0:\n",
+        "        if False:\n",
+    ),
+    (
+        "cli.py",
+        "qb score: 採点 0 件の回で、組がまだ丸ごと無いときも書かない",
+        "            groups = [g for g in groups if not any(k in meta for k in g)]",
+        "            groups = []",
+    ),
+    (
+        "cli.py",
+        "qb score: 採点 0 件の回で、組の一部だけ記録済みなら欠けた項目を補う",
+        "if not any(k in meta for k in g)]",
+        "if not all(k in meta for k in g)]",
+    ),
+    (
+        "cli.py",
+        "qb stability: 未実行のケースがあっても終了コードを 0 にする",
+        "    return 1 if unrun else 0\n",
+        "    return 0\n",
+    ),
+    (
+        "cli.py",
+        "qb stability: 未実行のケースを警告に出さない",
+        "    unrun = _warn_unrun(result.unrun_cases)\n",
+        "    unrun = False\n",
+    ),
+    (
+        "cli.py",
+        "未実行の警告が「あった」を返さない（qb report の終了コードが 0 になる）",
+        "    return bool(unrun_cases)\n",
+        "    return False\n",
+    ),
+    (
+        "report/stability.py",
+        "stability の結果に未実行のケースを載せない",
+        "    result.unrun_cases = list(full.unrun_cases)\n",
+        "",
     ),
 ]
 
