@@ -280,3 +280,144 @@ def test_candidate_must_define_the_entry_point_at_top_level() -> None:
 def test_syntax_error_keeps_format_broken_reachable() -> None:
     parsed = P.parse("```python\ndef solve(x)\n    return x\n```", CODE_SPEC)
     assert parsed.syntax_error is not None
+
+
+# ------------------------------------------------ 前置きの括弧を飛ばして JSON を採る
+
+
+@pytest.mark.parametrize(
+    ("raw", "value"),
+    [
+        ('Here is the result [as requested]: {"a": 1}', {"a": 1}),
+        ('Note {x} first. {"a": 1}', {"a": 1}),
+        # 前置きの括弧がたまたま JSON として通る場合は従来どおり先頭を採る
+        ('[1]: {"a": 1}', [1]),
+    ],
+)
+def test_json_skips_unparsable_bracket_candidates(raw: str, value: object) -> None:
+    parsed = P.parse(raw, JSON_SPEC)
+    assert parsed.format_ok is True
+    assert parsed.json_value == value
+
+
+def test_json_candidate_span_follows_the_chosen_candidate() -> None:
+    """``preamble`` は採った候補の位置から計算する。"""
+    raw = 'Here is the result [as requested]: {"a": 1}'
+    parsed = P.parse(raw, JSON_SPEC)
+    assert parsed.payload == '{"a": 1}'
+    assert parsed.preamble == "Here is the result [as requested]:"
+
+
+def test_json_inner_structure_is_not_a_candidate() -> None:
+    """壊れた構造の中から、通る断片を拾わない。外側が通らなければ形式不正のまま。"""
+    parsed = P.parse('{x: {"a": 1}}', JSON_SPEC)
+    assert parsed.format_ok is False
+    assert parsed.payload == '{x: {"a": 1}}'
+
+
+def test_json_example_inside_a_broken_fence_does_not_hide_the_next_fence() -> None:
+    """説明用のフェンスの中の例を答えにしない。次のフェンスの JSON を採る（main と同じ）。"""
+    raw = '```json\n{例: {"a": 0}}\n```\n```json\n{"a": 1}\n```\n'
+    assert P.parse(raw, JSON_SPEC).json_value == {"a": 1}
+
+
+def test_json_with_no_parsable_candidate_reports_the_first_one() -> None:
+    parsed = P.parse("see [as requested] and {x}", JSON_SPEC)
+    assert parsed.format_ok is False
+    assert parsed.payload == "[as requested]"
+    assert parsed.json_error is not None
+
+
+def test_json_unclosed_first_candidate_keeps_the_unclosed_flag() -> None:
+    parsed = P.parse('{"a": [1, 2', JSON_SPEC)
+    assert parsed.format_ok is False
+    assert parsed.unclosed == ("json",)
+
+
+def test_json_unclosed_candidate_does_not_yield_an_inner_fragment() -> None:
+    """閉じていない構造（打ち切り）の中の断片を答えにしない。打ち切りが隠れる。"""
+    parsed = P.parse('{"a": [1, 2 then {"b": 1}', JSON_SPEC)
+    assert parsed.format_ok is False
+    assert parsed.unclosed == ("json",)
+    # 括弧の対応が崩れた位置から探し直さない（その先は引用符の状態が分からない）
+    mismatched = P.parse('{"bad": [}, "note": "see [1, 2]",}', JSON_SPEC)
+    assert mismatched.format_ok is False
+    truncated = P.parse('{"items": [{"a": 1}, {"a": 2}, {"a"', JSON_SPEC)
+    assert truncated.format_ok is False
+    assert truncated.unclosed == ("json",)
+
+
+def test_fenced_extractor_does_not_search_for_other_candidates() -> None:
+    spec = {"format": "json", "extract": "fenced"}
+    parsed = P.parse('```json\n[x] {"a": 1}\n```', spec)
+    assert parsed.format_ok is False
+
+
+def test_json_candidate_search_is_capped() -> None:
+    """括弧だけが続く応答で二乗に増えないよう、試す開始位置に上限を置く。
+
+    上限の値には依存させない（変異で巨大な値にしても、テストが巨大な入力を作らない）。
+    """
+    ok = P.parse("[x] " * 10 + '{"a": 1}', JSON_SPEC)
+    assert ok.format_ok is True
+    capped = P.parse("[x] " * 200 + '{"a": 1}', JSON_SPEC)
+    assert capped.format_ok is False
+    assert capped.payload == "[x]"
+
+
+def test_find_balanced_starts_from_begin() -> None:
+    assert P.find_balanced("[a] {b}", 0) == (0, 3, True)
+    assert P.find_balanced("[a] {b}", 1) == (4, 7, True)
+    assert P.find_balanced("[a] {b}", 5) is None
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ('{"a": [1, 2]}', {"a": [1, 2]}),
+        ('x [bad] {"a": {"b": 1}}', {"a": {"b": 1}}),
+        # 同じ領域に並んだ 2 つ目は採らない（main と同じく、領域ごとに最初に通ったもの）
+        ('{"a": 0} {"a": 1}', {"a": 0}),
+    ],
+)
+def test_json_with_take_last_keeps_the_outer_structure(raw: str, expected: object) -> None:
+    """``fenced_or_whole`` の「最後を採る」は**領域の間**の規則。1 つの領域の中では
+    最初に通った候補で止める。
+    """
+    parsed = P.parse(raw, {"format": "json", "extract": "fenced_or_whole"})
+    assert parsed.format_ok
+    assert parsed.json_value == expected
+
+
+def test_json_with_take_last_keeps_the_last_fence_over_the_whole_text() -> None:
+    """フェンスで有効な候補が見つかっていれば、全文の領域で JSON を探し直さない。
+
+    全文は最後に試す領域で、前置きの括弧を飛ばすようになったので、**前のフェンスの中身**を
+    最初に通る候補として拾う。探し直すと、最後のフェンス（訂正）が最初のフェンスに巻き戻る。
+    """
+    raw = '[draft]\n```json\n{"a": 0}\n```\n```json\n{"a": 1}\n```\n'
+    parsed = P.parse(raw, {"format": "json", "extract": "fenced_or_whole"})
+    assert parsed.json_value == {"a": 1}
+    # 前置きが無くても同じ。main は全文から最初のフェンスを拾い直して ``{"a": 0}`` を返していた
+    plain = '```json\n{"a": 0}\n```\n```json\n{"a": 1}\n```\n'
+    assert P.parse(plain, {"format": "json", "extract": "fenced_or_whole"}).json_value == {"a": 1}
+    # フェンスが無ければ、全文から従来どおり探す
+    bare = P.parse('[draft] {"a": 2}', {"format": "json", "extract": "fenced_or_whole"})
+    assert bare.json_value == {"a": 2}
+
+
+def test_json_candidates_do_not_start_inside_a_string() -> None:
+    """外側が通らなかったとき、**文字列の中の括弧**を次の候補にしない。
+
+    末尾カンマで壊れた応答の ``"see [1, 2]"`` から ``[1, 2]`` を拾うと、形式不正が
+    「形式は正しい」に化ける。
+    """
+    raw = '{"note": "see [1, 2]", "order_id": 4821,}'
+    parsed = P.parse(raw, JSON_SPEC)
+    assert parsed.format_ok is False
+    assert parsed.payload == raw
+    # 文字列より前に、通らない子の構造があっても同じ（親の文字列の状態を候補の間で保つ）
+    nested = '{"bad": {x}, "note": "see [1, 2]",}'
+    assert P.parse(nested, JSON_SPEC).format_ok is False
+    # 前置きの引用符が閉じていなくても、最初の括弧は従来どおり見つける
+    assert P.parse('5" pipe: {"a": 1}', JSON_SPEC).json_value == {"a": 1}

@@ -1060,6 +1060,166 @@ M += [
     ),
 ]
 
+# --- Issue #11: 採点器の穴（符号・語の境界・JSON の候補・番号の装飾）
+M += [
+    (
+        "parse.py",
+        "閉じていない候補の先を探す（括弧の対応が崩れた先の、文字列の中を拾う）",
+        "        if not found[2]:",
+        "        if False:",
+    ),
+    (
+        "parse.py",
+        "通らなかった候補の内側を探す（文字列の中身や説明の例が答えになる）",
+        "        begin = found[1]",
+        "        begin = found[0] + 1",
+    ),
+    (
+        "parse.py",
+        "最後を採る抽出で、全文から JSON を探し直す（最後のフェンスが最初に巻き戻る）",
+        '        if fmt == "json" and block is None and best is not None:',
+        "        if False:",
+    ),
+    (
+        "parse.py",
+        "最後を採る抽出で、同じ領域の 2 つ目の候補まで歩く",
+        "                best = candidate\n",
+        "                best = candidate\n                continue\n",
+    ),
+    (
+        "scorers/answer.py",
+        "ハイフンの判定を外す（2024-05-17 が -5, -17 になる）",
+        r'_NUMBER_RE = re.compile(r"(?:(?<![0-9A-Za-z)])-|\+)?\d[\d,]*(?:\.\d+)?")',
+        r'_NUMBER_RE = re.compile(r"[-+]?\d[\d,]*(?:\.\d+)?")',
+    ),
+    (
+        "scorers/answer.py",
+        "閉じ括弧の直後のハイフンを負号にする（(1+2)-3）",
+        r"(?<![0-9A-Za-z)])-",
+        r"(?<![0-9A-Za-z])-",
+    ),
+    (
+        "scorers/answer.py",
+        "数字の直後のハイフンを負号にする（1000-150=850）",
+        r"(?<![0-9A-Za-z)])-",
+        r"(?<![A-Za-z)])-",
+    ),
+    (
+        "scorers/answer.py",
+        "英字の直後のハイフンを負号にする（Step-1 が -1 になる）",
+        r"(?<![0-9A-Za-z)])-",
+        r"(?<![0-9)])-",
+    ),
+    (
+        "scorers/answer.py",
+        "U+2212 の置き換えを外す（−850 が正の 850 になる）",
+        '.replace(_MINUS_SIGN, "-")',
+        "",
+    ),
+    (
+        "scorers/ideate.py",
+        "語頭の境界を外す（fee が coffee に当たる）",
+        '    head = r"(?<![0-9a-zA-Z])" if _is_ascii_alnum(term[0]) else ""',
+        '    head = ""',
+    ),
+    (
+        "scorers/ideate.py",
+        "語尾の境界を外す（rent が rental に当たる）",
+        '    tail = _INFLECTION + r"(?![0-9a-zA-Z])" if _is_ascii_alnum(term[-1]) else ""',
+        '    tail = ""',
+    ),
+    (
+        "scorers/ideate.py",
+        "語尾の後ろの境界だけを外す（fee が feel に当たる）",
+        '    tail = _INFLECTION + r"(?![0-9a-zA-Z])" if _is_ascii_alnum(term[-1]) else ""',
+        '    tail = _INFLECTION if _is_ascii_alnum(term[-1]) else ""',
+    ),
+    (
+        "scorers/ideate.py",
+        "語尾の活用を許さない（fees・lighting が当たらない）",
+        '_INFLECTION = r"(?:\'s|es|ed|ing|s)?"',
+        '_INFLECTION = r""',
+    ),
+    (
+        "scorers/ideate.py",
+        "語尾に裸の d を許す（fee が feed に当たる）",
+        '_INFLECTION = r"(?:\'s|es|ed|ing|s)?"',
+        '_INFLECTION = r"(?:\'s|es|ed|ing|s|d)?"',
+    ),
+    (
+        "scorers/ideate.py",
+        "ASCII 以外の文字も英数字として境界を掛ける（日本語の語が当たらなくなる）",
+        "    return ch.isascii() and ch.isalnum()",
+        "    return ch.isalnum()",
+    ),
+    (
+        "scorers/ideate.py",
+        "語を re.escape しない（句読点がメタ文字になる）",
+        "re.escape(term)",
+        "term",
+    ),
+    (
+        "parse.py",
+        "通らない候補を飛ばさない（最初の括弧だけを候補にする）",
+        "    while len(spans) < MAX_JSON_CANDIDATES:",
+        "    while not spans:",
+    ),
+    (
+        "parse.py",
+        "候補の数に上限を置かない（括弧だけの応答で二乗に増える）",
+        "MAX_JSON_CANDIDATES = 64",
+        "MAX_JSON_CANDIDATES = 10**9",
+    ),
+    (
+        "parse.py",
+        "どれも通らないとき最後の候補を採る（従来は最初の候補）",
+        "            if first is None:\n                first = candidate\n",
+        "            first = candidate\n",
+    ),
+    (
+        "parse.py",
+        "採った候補の位置を span に使わない（前置きが括弧の分だけ狂う）",
+        "                offset + start,\n                offset + end,\n",
+        "                offset,\n                offset + end,\n",
+    ),
+    (
+        "parse.py",
+        "閉じていない候補の unclosed を付けない",
+        '            structure_unclosed = ["json"] if not closed else []',
+        "            structure_unclosed = []",
+    ),
+    (
+        "textstats.py",
+        "番号の前の強調記号を許さない（**1.** a が数えられない）",
+        r"(?:[-*+][ \t]+)?(?:\*\*|__)?[(（]",
+        r"(?:[-*+][ \t]+)?[(（]",
+    ),
+    (
+        "textstats.py",
+        "番号の前の箇条書き記号を許さない（- 1. a が数えられない）",
+        r"(?:[-*+][ \t]+)?(?:\*\*|__)?[(（]",
+        r"(?:\*\*|__)?[(（]",
+    ),
+    (
+        "textstats.py",
+        "区切りの直後の強調記号を読み飛ばさない（本文に ** が残る）",
+        r'r"(?:(?:\*\*|__)(?=\s))?\s*(\S.*?)[ \t]*$",',
+        r'r"\s*(\S.*?)[ \t]*$",',
+    ),
+    (
+        "textstats.py",
+        "区切りの直後の強調を後ろの空白なしでも読み飛ばす（本文の強調が削れる）",
+        r"(?:(?:\*\*|__)(?=\s))?",
+        r"(?:(?:\*\*|__))?",
+    ),
+    (
+        "textstats.py",
+        "__ の強調を許さない（__1.__ a が数えられない）",
+        r"(?:\*\*|__)?[(（]",
+        r"(?:\*\*)?[(（]",
+    ),
+]
+
 BOUNDARY = [
     (
         "gate.py",

@@ -223,7 +223,44 @@ def test_numeric_handles_negative_numbers() -> None:
 
 
 def test_find_numbers_returns_every_run() -> None:
-    assert find_numbers("a1 b2.5 c-3") == [1.0, 2.5, -3.0]
+    assert find_numbers("a1 b2.5 c -3") == [1.0, 2.5, -3.0]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # 数字や閉じ括弧の直後のハイフンは区切りで、負号ではない
+        ("2024-05-17", [2024.0, 5.0, 17.0]),
+        ("1000-150=850", [1000.0, 150.0, 850.0]),
+        ("3-5", [3.0, 5.0]),
+        ("(1+2)-3", [1.0, 2.0, 3.0]),
+        # 英字の直後も区切り。``Step-1`` や ``COVID-19`` は負の数ではない
+        ("Step-1", [1.0]),
+        ("COVID-19", [19.0]),
+        # 負号は従来どおり読む
+        ("-5", [-5.0]),
+        ("x = -5", [-5.0]),
+        ("答えは-5", [-5.0]),
+        ("5 - 8 = -3", [5.0, 8.0, -3.0]),
+        # U+2212 は負号。NFKC は ASCII に畳まないので照合の前に置き換える
+        ("−850", [-850.0]),
+        ("答えは−850", [-850.0]),
+        ("5 − 8 = −3", [5.0, 8.0, -3.0]),
+        ("2024−05", [2024.0, 5.0]),
+    ],
+)
+def test_find_numbers_reads_signs_not_separators(text: str, expected: list[float]) -> None:
+    assert find_numbers(text) == expected
+
+
+def test_numeric_reads_unicode_minus_as_the_answer() -> None:
+    assert run_numeric("答えは−850", expect=-850).score == 1.0
+    assert run_numeric("2024-05-17", expect=-17).score == 0.0
+
+
+def test_normalize_answer_keeps_unicode_minus() -> None:
+    """``score_exact`` も使う。負号の置き換えは数値の照合だけに掛ける。"""
+    assert normalize_answer("−850") == "−850"
 
 
 def test_normalize_answer_is_nfkc() -> None:

@@ -18,6 +18,7 @@ constrained diversity で、最終的な質の判断は人が比較ビューで�
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ..cases import Case
@@ -78,11 +79,46 @@ def _fold(text: str) -> str:
     return normalize(text).casefold()
 
 
+#: 語尾として許す活用・複数形。英語の語彙の語は、これ以外が続くと別の語とみなす。
+#: **裸の ``d`` は入れない** — ``fee`` が ``feed`` に当たる。``e`` で終わる語の過去形
+#: （``scheduled`` ``queued``）は、ケースの語彙に明示して足す
+_INFLECTION = r"(?:'s|es|ed|ing|s)?"
+
+
+def _is_ascii_alnum(ch: str) -> bool:
+    return ch.isascii() and ch.isalnum()
+
+
+def _term_matches(term: str, haystack: str) -> bool:
+    """語彙の語が ``haystack`` に**語として**含まれるか。両方とも ``_fold`` 済みで渡す。
+
+    部分一致だと ``fee`` が ``coffee`` に、``rent`` が ``current`` に、``member`` が
+    ``remember`` に当たり、**測っているのは軸への言及ではなく綴りの偶然**になる。
+    英語の語だけを境界で縛る。
+
+    - 語の先頭が ASCII 英数字なら、直前は ASCII 英数字であってはいけない
+    - 語の末尾が ASCII 英数字なら、後ろは「語尾（``s`` ``es`` ``ed`` ``ing``
+      ``'s``）＋ ASCII 英数字でない文字か文末」。``fees`` ``lighting`` は当たり、
+      ``classic`` ``rental`` は当たらない
+    - 先頭や末尾が ASCII 英数字でない語（日本語、``give it back.`` のような句読点で
+      終わる句）は、その側の境界を見ない。日本語は分かち書きしないので、境界を
+      掛けると部分一致を禁じて何にも当たらなくなる
+
+    ``_fold`` が前後の空白を落とすので、``"give it back "`` は末尾の空白を持たない語として
+    扱われ、語尾の境界が掛かる。
+    """
+    if not term:
+        return True
+    head = r"(?<![0-9a-zA-Z])" if _is_ascii_alnum(term[0]) else ""
+    tail = _INFLECTION + r"(?![0-9a-zA-Z])" if _is_ascii_alnum(term[-1]) else ""
+    return re.search(head + re.escape(term) + tail, haystack) is not None
+
+
 def _coverage(items: list[str], groups: Any) -> tuple[float, list[int]]:
     """被覆したグループ数 ÷ 全グループ数。``(率, 未被覆グループの添字)``。
 
     照合対象は**valid な案だけ**（§13.1）。除外された屑を入れると、
-    屑を大量に出すほど被覆が上がる。
+    屑を大量に出すほど被覆が上がる。語は**語の境界で**照合する（`_term_matches`）。
     """
     if not isinstance(groups, list) or not groups:
         return 0.0, []
@@ -91,7 +127,7 @@ def _coverage(items: list[str], groups: Any) -> tuple[float, list[int]]:
     hit = 0
     for index, group in enumerate(groups):
         words = group if isinstance(group, list) else [group]
-        if any(_fold(str(word)) in haystack for word in words):
+        if any(_term_matches(_fold(str(word)), haystack) for word in words):
             hit += 1
         else:
             missed.append(index)

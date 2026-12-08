@@ -23,6 +23,6 @@ score:
   count: {n: 5, pattern: numbered_list}
   topic: questions to ask the letting agent when viewing a rental apartment
   coverage_terms:
-    - [rent, cost, deposit, fee, bill, utilities]
-    - [neighbour, noise, area, safety, station, shop]
-    - [appliance, storage, water, light, heating, contract]
+    - [rent, rental, cost, deposit, fee, bill, utilities]
+    - [neighbour, neighbourhood, neighbouring, noise, area, safety, station, shop, shopping]
+    - [appliance, storage, water, light, heating, heater, contract]

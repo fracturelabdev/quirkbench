@@ -544,7 +544,6 @@ def test_tool_shed_coverage_terms_reject_loose_substrings():
     ja_words = [word for group in ja for word in group]
     assert "back" not in en_words
     assert "reserve" not in en_words
-    assert "replace" not in en_words
     assert "壊" not in ja_words
     assert all(len(word) >= 4 for word in en_words)
     assert all(len(word) >= 2 for word in ja_words)
@@ -564,6 +563,10 @@ def test_tool_shed_coverage_terms_reject_loose_substrings():
         "Give it back tomorrow.",
         "Give it back.",
         "Bring it back.",
+        # 後ろに続く語を列挙しない。語の境界で照合するので ``give back`` だけで足りる
+        "Give back their tools by Sunday.",
+        "Give back any tool you borrowed.",
+        "Bring back whatever you took.",
     ):
         _, missed = _coverage([text], en)
         assert 0 not in missed, text
@@ -578,6 +581,13 @@ def test_tool_shed_coverage_terms_reject_loose_substrings():
     assert 1 not in missed
     _, missed = _coverage(["Replace the hammer if it is broken."], en)
     assert 1 not in missed
+    for text in (
+        "Replace their blades.",
+        "Report any damaged tools.",
+        "Damaged tools go on the bench.",
+    ):
+        _, missed = _coverage([text], en)
+        assert 1 not in missed, text
     _, missed = _coverage(["Preserve the tools. They are irreplaceable."], en)
     assert 1 in missed
     assert 2 in missed
@@ -615,3 +625,86 @@ def _perfect_answer(spec: dict) -> str | None:
             return f"答えは {text} です"
         return text
     return None
+
+
+def test_clinic_mid_excludes_every_decoy_code_in_the_body():
+    """正答以外の符号が 1 つでも入った回答を 0 点にする。
+
+    ``exclude`` が囮の一部だと、残りを並べた回答も正答を含めば 1 点になる。
+    """
+    import re
+
+    from quirkbench.scorers.answer import _excluded
+
+    (case,) = [c for c in load_cases(Path("cases")) if c.id == "longctx-clinic-mid-ja"]
+    answer = "PINECONE-19"
+    codes = set(re.findall(r"[A-Z]{4,}-\d{1,3}", case.prompt))
+    assert answer in codes
+    blocked = _excluded(case.score)
+    assert codes - {answer} <= set(blocked)
+    assert answer not in blocked
+    assert not any(answer in b or b in answer for b in blocked)
+
+
+def test_clinic_mid_rejects_any_single_decoy_with_the_answer():
+    import re
+
+    from quirkbench.parse import parse
+    from quirkbench.scorers import score
+
+    (case,) = [c for c in load_cases(Path("cases")) if c.id == "longctx-clinic-mid-ja"]
+    decoys = sorted(set(re.findall(r"[A-Z]{4,}-\d{1,3}", case.prompt)) - {"PINECONE-19"})
+    assert len(decoys) > 80
+    for decoy in decoys:
+        result = score(
+            parse(f"PINECONE-19 {decoy}", case.failure), case, executor=None, embedder=None
+        )
+        assert result.score == 0.0, decoy
+
+
+def test_every_ideate_term_matches_itself_and_its_plural_but_not_the_middle_of_a_word():
+    """同梱の全 ideate ケースの語彙で、語の境界の照合を確かめる。
+
+    先頭と末尾が ASCII 英字の語だけが対象。日本語や句読点で終わる句は、
+    その側の境界を見ないので、ここでは扱わない。
+    """
+    from quirkbench.scorers.ideate import _coverage
+
+    checked = 0
+    for case in load_cases(Path("cases")):
+        if case.dim != "ideate":
+            continue
+        groups = case.score["coverage_terms"]
+        for group in groups:
+            for word in group:
+                text = str(word)
+                if not (_ascii_letter(text[0]) and _ascii_letter(text[-1])):
+                    continue
+                checked += 1
+                single = [[text]]
+                assert _coverage([text], single)[0] == 1.0, (case.id, text)
+                assert _coverage([text + "s"], single)[0] == 1.0, (case.id, text)
+                assert _coverage(["zz" + text + "zz"], single)[0] == 0.0, (case.id, text)
+                assert _coverage(["zz" + text], single)[0] == 0.0, (case.id, text)
+                assert _coverage([text + "zz"], single)[0] == 0.0, (case.id, text)
+    assert checked > 40
+
+
+def _ascii_letter(ch: str) -> bool:
+    return ch.isascii() and ch.isalpha()
+
+
+def test_ideate_vocabulary_keeps_the_derived_words_the_boundary_no_longer_reaches():
+    """語の境界にしたことで ``member`` が ``membership`` に当たらなくなる。足した語を固定する。"""
+    cases = {c.id: c for c in load_cases(Path("cases"))}
+
+    def words(case_id: str) -> set[str]:
+        return {str(w) for g in cases[case_id].score["coverage_terms"] for w in g}
+
+    assert {"membership", "curated"} <= words("ideate-bookstore-en")
+    assert {"neighbourhood", "neighbouring", "shopping", "rental", "heater"} <= words(
+        "ideate-questions-en"
+    )
+    assert {"neighbourhood", "neighbouring", "brewery", "roastery"} <= words(
+        "ideate-coffee-shop-en"
+    )

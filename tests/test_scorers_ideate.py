@@ -355,3 +355,71 @@ def test_崖はゲートで削られた場合にも立つ() -> None:
     )
     assert result.sub_metrics["valid_count"] == 1
     assert result.sub_metrics["diversity_floored"] is True
+
+
+# ------------------------------------------------------------- 被覆の語の境界
+
+
+@pytest.mark.parametrize(
+    ("term", "text", "hit"),
+    [
+        # 語頭: 直前が ASCII 英数字なら当たらない
+        ("fee", "Free coffee refills", False),
+        ("fee", "I feel good", False),
+        # 語尾に裸の ``d`` を許さない。``fee`` + ``d`` は別の語
+        ("fee", "Does the boiler feed every room?", False),
+        ("fee", "A small fee applies", True),
+        ("fee", "Fees apply", True),
+        ("fee", "(fee)", True),
+        ("class", "A classic evening", False),
+        ("class", "Weekly classes", True),
+        ("light", "A slight delay", False),
+        ("light", "Better lighting", True),
+        ("rent", "the current price", False),
+        ("member", "remember to", False),
+        ("2nd", "the 12nd", False),
+        # 語尾: s / es / ed / d / ing / 's だけを許す
+        ("fee", "fee's total", True),
+        ("brew", "brewed fresh", True),
+        ("brew", "brewing fresh", True),
+        ("brew", "brewery tours", False),
+        ("queue", "queued up", False),
+        ("queue", "queues form", True),
+        ("shop", "shopping day", False),
+        ("shop", "shops open", True),
+        ("rent", "rental cars", False),
+        ("rent", "the rent. Next", True),
+        ("rent", "rent", True),
+        # 先頭や末尾が ASCII 英数字でない語は、その側の境界を見ない
+        ("is damaged", "this damaged", False),
+        ("is damaged", "it is damaged badly", True),
+        ("give it back.", "please give it back.", True),
+        ("give it back.", "give it back. thanks", True),
+        # 句読点は文字どおりに照合する（正規表現のメタ文字として読まない）
+        ("give it back.", "give it back!", False),
+        ("give it back ", "give it back tomorrow", True),
+        # _fold が末尾の空白を落とすので、この句にも語尾の境界が掛かる
+        ("give it back ", "please give it back", True),
+        ("give it back ", "give it backup", False),
+        ("カフェ", "駅前のカフェです", True),
+        ("カフェ", "cafeカフェx", True),
+        ("カフェ", "喫茶店", False),
+        # 日本語に隣接する英字は境界とみなさない（ASCII 英数字ではない文字）
+        ("cafe", "駅前cafeです", True),
+        # 大文字小文字は畳む
+        ("Cafe", "A CAFE", True),
+    ],
+)
+def test_coverage_term_boundary(term: str, text: str, hit: bool) -> None:
+    from quirkbench.scorers.ideate import _coverage
+
+    rate, missed = _coverage([text], [[term]])
+    assert (rate == 1.0) is hit, (term, text)
+    assert missed == ([] if hit else [0])
+
+
+def test_coverage_boundary_applies_to_each_word_of_a_group() -> None:
+    from quirkbench.scorers.ideate import _coverage
+
+    _, missed = _coverage(["Free coffee"], [["fee", "coffee"], ["x"]])
+    assert missed == [1]
