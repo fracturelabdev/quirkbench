@@ -6,22 +6,69 @@
 # ollama は CI に無いので、ここで回るのは生成を伴わない検査だけ。
 # 実モデルでの計測は手元で行う（README の「開発」参照）。
 #
-# **path フィルタは否定形で書く。** 肯定形で「境界に関係するファイル」を列挙すると、
-# 境界の定義を CI 設定と実装の 2 箇所に持つことになり、新しいファイルを足したときに
-# フィルタから漏れて **ubuntu だけが緑で通る**。否定形なら列挙の腐敗が原理的に消える。
-# `.github/**` を除外リストに入れないのは、**ワークフロー自身の変更こそ
-# 境界の検査を無効化しうる変更**（フィルタを緩める・ジョブを消す）だから。
+# **`checks` は常に回し、macOS の `sandbox` だけを文書だけの変更で省く。**
+# `paths-ignore` だとワークフローごと起動せず、README だけの PR で
+# `check-readme.py` が回らない（必須チェックも保留のまま終わらない）。
+#
+# **省く条件は否定形で書く。** 文書（`docs/**`・`README.md`・`CONTRIBUTING.md`・
+# `LICENSE`）だけを列挙し、それ以外は全部回す。肯定形で「境界に関係するファイル」を
+# 並べると、新しいファイルがフィルタから漏れて **ubuntu だけが緑で通る**。
+# `.github/**` を文書に入れないのは、**ワークフロー自身の変更こそ
+# 境界の検査を無効化しうる変更**だから。規則は `src/quirkbench/docsonly.py`。
 name: checks
 
 on:
   push:
     branches: [main]
-    paths-ignore: ['docs/**', 'README.md', 'CONTRIBUTING.md', 'LICENSE']
   pull_request:
-    paths-ignore: ['docs/**', 'README.md', 'CONTRIBUTING.md', 'LICENSE']
   workflow_dispatch:
 
 jobs:
+  scope:
+    # PR と push の変更が文書だけかを判定する。workflow_dispatch では判定せず、
+    # 常に false にする（手で回したときは必ず sandbox を回す）。
+    runs-on: ubuntu-latest
+    outputs:
+      docs_only: ${{ steps.judge.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # **取れなかったら false。** diff が失敗しても、判定が空でも、
+      # sandbox は回る側に倒れる（`sandbox` の `if` が `always()` で受ける）。
+      #
+      # **SHA は形を確かめてから使う。** 片方が空だと `base...` が git の省略記法
+      # として成立し、HEAD との diff が黙って通る。
+      # **`--no-renames` を外さない。** 改名は新しい名前だけが出るので、
+      # `src/x.py` を `docs/x.py` へ移す変更が「文書だけ」に見える。
+      # **`-z` を外さない。** 改行区切りだと、空白や改行を含むパスを
+      # 読む側で正規化することになり、` README.md` が文書に化ける。
+      - name: 変更が文書だけか判定する
+        id: judge
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: |
+          sha() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
+          range=""
+          case "$EVENT" in
+            pull_request)
+              if sha "$BASE_SHA" && sha "$HEAD_SHA"; then range="$BASE_SHA...$HEAD_SHA"; fi ;;
+            push)
+              if sha "$BEFORE_SHA" && sha "$AFTER_SHA"; then range="$BEFORE_SHA..$AFTER_SHA"; fi ;;
+          esac
+          changed="$RUNNER_TEMP/changed-paths"
+          if [ -n "$range" ] && git diff -z --name-only --no-renames "$range" > "$changed"; then
+            python3 tools/docs-only.py < "$changed" >> "$GITHUB_OUTPUT"
+          else
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+          fi
+
   checks:
     runs-on: ubuntu-latest
     steps:
@@ -78,10 +125,9 @@ jobs:
       - name: README の表に合計欄が無いこと
         run: uv run python tools/check-readme.py
 
-      # **公開ページを paths-ignore に入れない。** このワークフローは否定形で
-      # フィルタを書く方針だが、`README.md` も除外されつつ `check-readme.py` で
-      # 別途検査されている。除外の基準は「生成物の検査に関係しないから」であって、
-      # 「検査しなくてよいから」ではない。**除外すれば、検査されない公開物が増える。**
+      # **公開ページを検査の対象外にしない。** 文書だけの変更でも `checks` は
+      # 回る（省くのは `sandbox` だけ）。省く基準は「境界に関係しないから」であって、
+      # 「検査しなくてよいから」ではない。**省けば、検査されない公開物が増える。**
       #
       # 見るのは、順位表化していないこと・実測値を持っていないこと・
       # `404.html` があること（無いと Pages が SPA と判定し、未知のパスを 200 で返す）。
@@ -166,8 +212,15 @@ jobs:
   sandbox:
     # **この体系で唯一の実質的なセキュリティ境界**を実機で測る。
     # macOS は Linux の約 10 倍のコスト（$0.062/分 対 $0.006/分）なので、
-    # 回る条件は上の paths-ignore で絞っている。超えたらフィルタを緩めるのではなく
+    # 文書だけの変更では省く（`scope` ジョブ）。超えたら判定を緩めるのではなく
     # このジョブの中身を削る — 緩めると、削ったことが緑の中に隠れる。
+    #
+    # **`always()` を外さない。** `scope` が失敗・キャンセルされると、`needs` だけの
+    # ジョブは skip になり、skip は必須チェックでは成功扱いになる。
+    # **省くのは `scope` が成功したときだけ。** 判定を出力した直後にキャンセルされると、
+    # 出力は `true` のまま残る。成功していない判定は、判定できなかったものとして回す。
+    needs: scope
+    if: ${{ always() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') }}
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
