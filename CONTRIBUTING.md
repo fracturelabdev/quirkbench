@@ -100,16 +100,17 @@ PR や Issue を出すことで、次に同意したものとします。
 PR を出す前にこれが通ることを確認してください。CI（`.github/workflows/checks.yml`）でも回ります。
 
 ```sh
-uv run pytest -q
 uv run ruff check src tests tools
 uv run ruff format --check src tests tools
 uv run mypy
+uv run pytest -q
 uv run python tools/mutate.py
+uv run python tools/check-workflow.py
 uv run qb lint-cases
 uv run python tools/check-readme.py
+uv run python tools/check-site.py
 uv run python tools/check-brand-license.py
 uv run python tools/check-bytecode.py
-uv run python tools/check-workflow.py
 ```
 
 **この一覧は CI と揃えてあります。** ずれていると、手元で通してから CI で落ちます。

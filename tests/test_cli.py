@@ -72,8 +72,10 @@ def test_status_reports_counts(workspace, monkeypatch, capsys):
 
 
 def test_status_on_missing_run_is_an_error(tmp_path, capsys):
-    assert cli.main(["status", "--runs", str(tmp_path)]) == 1
-    assert "存在しない" in capsys.readouterr().out
+    assert cli.main(["status", "--runs", str(tmp_path)]) == 2
+    captured = capsys.readouterr()
+    assert "存在しない" in captured.err
+    assert captured.out == ""
 
 
 def test_dim_filter_that_matches_nothing_is_an_error(workspace, monkeypatch, capsys):
@@ -1306,9 +1308,24 @@ def test_status_is_quiet_when_the_run_is_clean(workspace, monkeypatch, capsys):
 # --------------------------------------------------------------- main の中断
 
 
-def test_keyboard_interrupt_exits_130_with_resume_hint(monkeypatch, capsys):
+def test_keyboard_interrupt_in_lint_cases_exits_130_without_resume_hint(monkeypatch, capsys):
     monkeypatch.setattr(cli, "_cmd_lint", _raise_interrupt)
     assert cli.main(["lint-cases"]) == 130
+    err = capsys.readouterr().err
+    assert "中断した" in err
+    assert "再実行" not in err
+    assert "Traceback" not in err
+
+
+@pytest.mark.parametrize(
+    ("argv", "handler"),
+    [(["run", "--models", "m"], "_cmd_run"), (["score"], "_cmd_score")],
+)
+def test_keyboard_interrupt_in_resumable_commands_exits_130_with_resume_hint(
+    monkeypatch, capsys, argv, handler
+):
+    monkeypatch.setattr(cli, handler, _raise_interrupt)
+    assert cli.main(argv) == 130
     err = capsys.readouterr().err
     assert "中断した。同じ --run 名で再実行すると続きから再開する" in err
     assert "Traceback" not in err

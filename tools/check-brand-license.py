@@ -1,7 +1,8 @@
 #!/usr/bin/env python
-"""`assets/` が MIT の対象外であることが、実際に書かれているかを見る。
+"""`assets/` とシンボルの複製が MIT の対象外であることが、実際に書かれているかを見る。
 
-**このリポジトリは MIT で、`assets/` だけが All rights reserved である。**
+**このリポジトリは MIT で、`assets/` と、その外にあるシンボルの複製
+（`site/favicon.svg`・`site/og.png`・`tools/og.svg`）だけが All rights reserved である。**
 除外は 1 箇所に書けば効くものではない — 読み手が最初に見る場所が人によって違う。
 
     - `LICENSE`        : ライセンスを機械で判定する側が見る
@@ -39,11 +40,19 @@ COPIES = {
 
 #: 除外が書かれていなければならない場所と、そこに要る語
 REQUIRED = {
-    "LICENSE": ["assets/", "NOT", "MIT"],
+    # **"NOT" だけでは足りない。** MIT の本文（"BUT NOT LIMITED"）にもあり、
+    # 例外の節を丸ごと消しても通ってしまう。節の見出しと、対象外の文を見る
+    "LICENSE": ["assets/", "EXCEPTION", "NOT covered by the MIT License", "All rights reserved"],
     "README.md": ["assets/", "All rights reserved"],
     "CONTRIBUTING.md": ["assets/", "All rights reserved"],
     "assets/LICENSE": ["All rights reserved", "MIT License の対象外"],
 }
+
+#: `assets/` の外にあるシンボルの複製。**ディレクトリ単位の除外では覆えない**ので、
+#: 名前で書かれていなければならない
+SYMBOL_COPIES = ("site/favicon.svg", "site/og.png", "tools/og.svg")
+#: 複製の名前が書かれていなければならない場所
+SYMBOL_COPY_DOCS = ("LICENSE", "README.md", "CONTRIBUTING.md")
 
 
 def main() -> int:
@@ -55,11 +64,34 @@ def main() -> int:
         if not path.exists():
             problems.append(f"{name} が無い")
             continue
-        text = path.read_text(encoding="utf-8")
+        # 折り返しで語の間に入る改行を吸収する
+        text = " ".join(path.read_text(encoding="utf-8").split())
         for needle in needles:
             checked += 1
             if needle not in text:
                 problems.append(f"{name} に {needle!r} が無い。除外がそこだけ効いていない")
+
+    for name in SYMBOL_COPY_DOCS:
+        path = QB / name
+        if not path.exists():
+            continue  # 無いことは上で指摘済み
+        text = path.read_text(encoding="utf-8")
+        for copy in SYMBOL_COPIES:
+            checked += 1
+            if copy not in text:
+                problems.append(f"{name} に {copy!r} が無い。複製が除外の外に見える")
+
+    for copy in SYMBOL_COPIES:
+        checked += 1
+        if not (QB / copy).is_file():
+            problems.append(f"{copy} が無い。文書だけが実在しないファイルを指している")
+    favicon, original = QB / "site/favicon.svg", ASSETS / "favicon.svg"
+    if favicon.is_file() and original.is_file():
+        checked += 1
+        if favicon.read_bytes() != original.read_bytes():
+            problems.append(
+                "site/favicon.svg が assets/favicon.svg と一致しない。複製ではなくなっている"
+            )
 
     # **assets/ にライセンスの無いファイルを増やさない。**
     # 除外はディレクトリ単位で書いてあるので、増えたファイルも自動で対象になる —

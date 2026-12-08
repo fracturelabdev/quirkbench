@@ -243,6 +243,36 @@ def test_write_meta_goes_through_os_replace(tmp_path: Path, monkeypatch):
     assert Path(calls[0][0]).parent == Path(calls[0][1]).parent
 
 
+def test_write_meta_fsyncs_the_parent_directory_after_the_replace(tmp_path: Path, monkeypatch):
+    events: list[tuple[str, object]] = []
+    real_fsync, real_replace, real_open = os.fsync, os.replace, os.open
+    dir_fds: list[int] = []
+
+    def fake_open(path, flags, *args, **kwargs):
+        fd = real_open(path, flags, *args, **kwargs)
+        if Path(path) == tmp_path / "r" and flags == os.O_RDONLY:
+            dir_fds.append(fd)
+        return fd
+
+    def fake_fsync(fd):
+        events.append(("fsync-dir" if fd in dir_fds else "fsync", fd))
+        real_fsync(fd)
+
+    def fake_replace(a, b):
+        events.append(("replace", str(b)))
+        real_replace(a, b)
+
+    with RunStore(tmp_path, "r") as store:
+        monkeypatch.setattr(store_mod.os, "open", fake_open)
+        monkeypatch.setattr(store_mod.os, "fsync", fake_fsync)
+        monkeypatch.setattr(store_mod.os, "replace", fake_replace)
+        store.write_meta({"a": 1})
+        monkeypatch.undo()
+    kinds = [kind for kind, _ in events]
+    assert kinds == ["fsync", "replace", "fsync-dir"]
+    assert len(dir_fds) == 1
+
+
 @pytest.mark.parametrize("target", ["fsync", "replace"])
 def test_write_meta_failure_keeps_the_original_and_removes_the_temp_file(
     tmp_path: Path, monkeypatch, target: str
@@ -258,6 +288,37 @@ def test_write_meta_failure_keeps_the_original_and_removes_the_temp_file(
             store.write_meta({"a": 2})
         monkeypatch.undo()
         assert store.read_meta() == {"a": 1}
+        assert [p.name for p in store.dir.iterdir() if p.name != ".lock"] == ["meta.json"]
+
+
+def test_write_meta_directory_fsync_failure_propagates_and_keeps_the_new_meta(
+    tmp_path: Path, monkeypatch
+):
+    """置き換えは済んでいる。失敗は伝えるが、新しい meta は消さず、fd も閉じる。"""
+    real_fsync, real_close = os.fsync, os.close
+    calls: list[int] = []
+    closed: list[int] = []
+
+    def fake_fsync(fd):
+        calls.append(fd)
+        if len(calls) == 2:  # 1 回目は一時ファイル、2 回目が親ディレクトリ
+            raise OSError("fsync on directory not supported")
+        real_fsync(fd)
+
+    def fake_close(fd):
+        closed.append(fd)
+        real_close(fd)
+
+    with RunStore(tmp_path, "r") as store:
+        store.write_meta({"a": 1})
+        monkeypatch.setattr(store_mod.os, "fsync", fake_fsync)
+        monkeypatch.setattr(store_mod.os, "close", fake_close)
+        with pytest.raises(OSError):
+            store.write_meta({"a": 2})
+        monkeypatch.undo()
+        assert len(calls) == 2
+        assert calls[1] in closed
+        assert store.read_meta() == {"a": 2}
         assert [p.name for p in store.dir.iterdir() if p.name != ".lock"] == ["meta.json"]
 
 
