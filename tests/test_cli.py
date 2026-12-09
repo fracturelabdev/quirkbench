@@ -1124,6 +1124,167 @@ def test_score_that_scored_nothing_keeps_the_recorded_embedder_and_canary(
     assert after == before
 
 
+def _score_ideate_twice(tmp_path, monkeypatch, *, add_row: bool = True):
+    """1 回目は emb で採点し、未採点の行を足す（``add_row``）。2 回目は呼び出し側で回す。"""
+    cases, runs = tmp_path / "cases", tmp_path / "runs"
+    _ideate_yaml(cases, "ideate-a-ja", "a", "ja", "お題A")
+    answer = _numbered("あさ", "いち", "うみ")
+    _write_rows(runs, "r1", [("ideate-a-ja", answer)])
+    monkeypatch.setattr(cli, "Ollama", lambda host: _EmbedClient())
+    base = ["score", "--run", "r1", "--cases", str(cases), "--runs", str(runs)]
+    assert cli.main([*base, "--embed-model", "emb"]) == 0
+    if add_row:
+        _write_rows(runs, "r1", [("ideate-a-ja", answer), ("ideate-a-ja", answer + " ")])
+    return base, runs
+
+
+def test_score_warns_when_skipped_generations_were_scored_under_another_condition(
+    tmp_path, monkeypatch, capsys
+):
+    """採点済みでスキップした分は前の条件のまま。meta だけ今回の条件になるので警告する。"""
+    base, runs = _score_ideate_twice(tmp_path, monkeypatch)
+    capsys.readouterr()
+    assert cli.main([*base, "--embed-model", "other"]) == 0
+    captured = capsys.readouterr()
+    assert "採点 1 / 採点済みスキップ 1" in captured.out
+    assert "警告: 採点条件が記録と違う" in captured.err
+    assert "embed_model" in captured.err
+    assert "emb:latest" in captured.err
+    assert "other:latest" in captured.err
+    assert "採点し直す" in captured.err
+    # 値の書き込みの挙動は変えない（今回の値で上書きする）
+    assert RunStore(runs, "r1").read_meta()["embed_model"] == "other:latest"
+
+
+def _exact_yaml(cases: Path, case_id: str) -> None:
+    cases.mkdir(parents=True, exist_ok=True)
+    (cases / f"{case_id}.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "id": case_id,
+                "dim": "extract",
+                "task": "x",
+                "lang": "ja",
+                "prompt": "p",
+                "failure": {"format": "none"},
+                "score": {"kind": "exact", "expect": "42"},
+            },
+            allow_unicode=True,
+        ),
+        encoding="utf-8",
+    )
+
+
+def _append_generations(runs: Path, rows: list[tuple[str, str, str]]) -> None:
+    with (runs / "r1" / "generations.jsonl").open("a", encoding="utf-8") as handle:
+        for gen_id, case_id, response in rows:
+            row = {"gen_id": gen_id, "model": "m", "case_id": case_id, "seed": 1000}
+            handle.write(json.dumps({**row, "response": response, "error": None}) + "\n")
+
+
+def test_score_does_not_warn_about_the_embedder_when_only_non_embedding_cases_were_skipped(
+    tmp_path, monkeypatch, capsys
+):
+    """埋め込みの条件が変わっても、スキップされたのが埋め込みを使わない採点（exact）だけなら
+    「前の条件で採点されている」は誤り。警告しない。"""
+    cases, runs = tmp_path / "cases", tmp_path / "runs"
+    _ideate_yaml(cases, "ideate-a-ja", "a", "ja", "お題A")
+    _exact_yaml(cases, "exact-x")
+    _write_rows(runs, "r1", [("exact-x", "42")])
+    monkeypatch.setattr(cli, "Ollama", lambda host: _EmbedClient())
+    base = ["score", "--run", "r1", "--cases", str(cases), "--runs", str(runs)]
+    assert cli.main([*base, "--embed-model", "emb"]) == 0  # exact だけ採点。meta に emb が入る
+    _append_generations(runs, [("g9", "ideate-a-ja", _numbered("あさ", "いち", "うみ"))])
+    capsys.readouterr()
+
+    assert cli.main([*base, "--embed-model", "other"]) == 0
+    captured = capsys.readouterr()
+    assert "採点 1 / 採点済みスキップ 1" in captured.out
+    assert "採点条件" not in captured.err
+    assert RunStore(runs, "r1").read_meta()["embed_model"] == "other:latest"
+
+
+def test_score_warns_about_the_embedder_with_the_count_of_skipped_embedding_cases(
+    tmp_path, monkeypatch, capsys
+):
+    """スキップに ideate が混ざるなら警告する。件数は埋め込みを使うものだけ（exact は数えない）。"""
+    cases, runs = tmp_path / "cases", tmp_path / "runs"
+    _ideate_yaml(cases, "ideate-a-ja", "a", "ja", "お題A")
+    _exact_yaml(cases, "exact-x")
+    answer = _numbered("あさ", "いち", "うみ")
+    _write_rows(runs, "r1", [("ideate-a-ja", answer), ("exact-x", "42")])
+    monkeypatch.setattr(cli, "Ollama", lambda host: _EmbedClient())
+    base = ["score", "--run", "r1", "--cases", str(cases), "--runs", str(runs)]
+    assert cli.main([*base, "--embed-model", "emb"]) == 0
+    _append_generations(runs, [("g9", "exact-x", "42")])
+    capsys.readouterr()
+
+    assert cli.main([*base, "--embed-model", "other"]) == 0
+    captured = capsys.readouterr()
+    assert "採点 1 / 採点済みスキップ 2" in captured.out
+    assert "embed_model" in captured.err
+    assert "スキップした 1 件" in captured.err
+
+
+def test_score_warns_when_only_the_executor_condition_differs(tmp_path, monkeypatch, capsys):
+    """実行器の組は、実行器を使うスキップがあるときだけ警告する。"""
+    summary = cli_summary(total=3, scored=1, skipped=2, skipped_exec=2)
+    argv, runs, _ = _score_code_gen(tmp_path, monkeypatch, unsafe=True, summary=summary)
+    RunStore(runs, "r1").write_meta(
+        {"canary_verdict": "skipped(unsafe)", "sandbox_applied": True, "runner_fingerprint": "old"}
+    )
+    assert cli.main(argv) == 0
+    err = capsys.readouterr().err
+    assert "警告: 採点条件が記録と違う" in err
+    assert "sandbox_applied" in err
+    assert "runner_fingerprint" in err
+    assert "canary_verdict" not in err
+    assert "スキップした 2 件" in err
+
+
+def test_score_does_not_warn_about_the_executor_when_no_executor_case_was_skipped(
+    tmp_path, monkeypatch, capsys
+):
+    summary = cli_summary(total=3, scored=1, skipped=2, skipped_embed=2)
+    argv, runs, _ = _score_code_gen(tmp_path, monkeypatch, unsafe=True, summary=summary)
+    RunStore(runs, "r1").write_meta(
+        {"canary_verdict": "skipped(unsafe)", "sandbox_applied": True, "runner_fingerprint": "old"}
+    )
+    assert cli.main(argv) == 0
+    assert "採点条件" not in capsys.readouterr().err
+
+
+def test_score_does_not_warn_when_the_condition_is_unchanged(tmp_path, monkeypatch, capsys):
+    base, _ = _score_ideate_twice(tmp_path, monkeypatch)
+    capsys.readouterr()
+    assert cli.main([*base, "--embed-model", "emb"]) == 0
+    captured = capsys.readouterr()
+    assert "採点 1 / 採点済みスキップ 1" in captured.out
+    assert "採点条件" not in captured.err
+
+
+def test_score_does_not_warn_about_conditions_when_nothing_was_skipped(
+    tmp_path, monkeypatch, capsys
+):
+    """初回（skipped 0）は、meta に前の条件が無いか、あっても採点し直しではない。"""
+    cases, runs = tmp_path / "cases", tmp_path / "runs"
+    _ideate_yaml(cases, "ideate-a-ja", "a", "ja", "お題A")
+    _write_rows(runs, "r1", [("ideate-a-ja", _numbered("あさ", "いち", "うみ"))])
+    monkeypatch.setattr(cli, "Ollama", lambda host: _EmbedClient())
+    RunStore(runs, "r1").write_meta({"embed_model": "old:latest"})
+    argv = ["score", "--run", "r1", "--cases", str(cases), "--runs", str(runs)]
+    assert cli.main([*argv, "--embed-model", "emb"]) == 0
+    assert "採点条件" not in capsys.readouterr().err
+
+
+def test_score_does_not_warn_when_nothing_was_scored(tmp_path, monkeypatch, capsys):
+    """採点 0 件の回は meta を書き換えない（既存の挙動）。警告も要らない。"""
+    base, _ = _score_ideate_twice(tmp_path, monkeypatch, add_row=False)
+    capsys.readouterr()
+    assert cli.main([*base, "--embed-model", "other"]) == 0
+    assert "採点条件" not in capsys.readouterr().err
+
+
 def test_score_that_scored_nothing_keeps_the_recorded_sandbox_fields(tmp_path, monkeypatch):
     argv, runs, _ = _score_code_gen(tmp_path, monkeypatch, unsafe=True)
     store = RunStore(runs, "r1")
@@ -1410,3 +1571,51 @@ def test_stability_exits_0_when_every_recorded_case_was_generated(tmp_path, caps
     capsys.readouterr()
     assert cli.main(_stability_argv(cases, runs, out)) == 0
     assert "1 件も生成されていない" not in capsys.readouterr().err
+
+
+# ---------------------------------------- 同じモデルの 2 表記（記録済みの run）
+
+
+def _rename_model_in_run(runs: Path, old: str, new: str) -> None:
+    path = runs / "r1" / "generations.jsonl"
+    path.write_text(path.read_text(encoding="utf-8").replace(f'"{old}"', f'"{new}"'), "utf-8")
+
+
+def test_report_warns_when_one_model_is_recorded_under_two_spellings(tmp_path, capsys):
+    """旧版で ``m-a`` と ``m-a:latest`` が両方記録された run は 2 行のまま集計し、警告だけ出す。"""
+    cases, runs, out = tmp_path / "cases", tmp_path / "runs", tmp_path / "reports"
+    _write_two_cases(cases)
+    _write_profile_run(runs)
+    _rename_model_in_run(runs, "m-b", "m-a:latest")
+    cli.main(_score_argv(cases, runs))
+    capsys.readouterr()
+
+    assert cli.main(_report_argv(cases, runs, out)) == 0
+    err = capsys.readouterr().err
+    assert "警告: 同じモデルが 2 つの表記で記録されている（m-a, m-a:latest）" in err
+    assert "別の行として集計している" in err
+
+
+def test_report_does_not_warn_about_spellings_of_different_models(tmp_path, capsys):
+    cases, runs, out = tmp_path / "cases", tmp_path / "runs", tmp_path / "reports"
+    _write_two_cases(cases)
+    _write_profile_run(runs)
+    cli.main(_score_argv(cases, runs))
+    capsys.readouterr()
+
+    cli.main(_report_argv(cases, runs, out))
+    assert "同じモデルが" not in capsys.readouterr().err
+
+
+def test_stability_warns_when_one_model_is_recorded_under_two_spellings(
+    tmp_path, monkeypatch, capsys
+):
+    cases, runs, out = tmp_path / "cases", tmp_path / "runs", tmp_path / "reports"
+    _write_two_cases(cases)
+    (runs / "r1").mkdir(parents=True)
+    result = _stability_result()
+    result.models = ["a", "a:latest", "b"]
+    monkeypatch.setattr(cli, "stability", lambda store, c: result)
+
+    assert cli.main(_stability_argv(cases, runs, out)) == 0
+    assert "警告: 同じモデルが 2 つの表記で記録されている（a, a:latest）" in capsys.readouterr().err

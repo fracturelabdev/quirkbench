@@ -387,6 +387,33 @@ def test_latest_is_shortened_to_the_model_name() -> None:
     assert short_names(["a:latest", "b:latest"]) == {"a:latest": "a", "b:latest": "b"}
 
 
+def test_a_registry_port_is_not_taken_for_a_tag() -> None:
+    """タグは最後の ``/`` より後ろの ``:`` の後ろだけ（``has_tag`` と同じ規則）。
+
+    ``host:5000/name:3b`` を最初の ``:`` で切ると ``5000/name:3b`` になる。
+    """
+    from quirkbench.report.render_profile import short_names
+
+    assert short_names(["host:5000/name:3b", "host:5000/name:7b"]) == {
+        "host:5000/name:3b": "3b",
+        "host:5000/name:7b": "7b",
+    }
+
+
+def test_a_port_without_a_tag_is_not_shortened() -> None:
+    from quirkbench.report.render_profile import short_names
+
+    assert short_names(["host:5000/name"]) == {"host:5000/name": "host:5000/name"}
+    models = ["host:5000/name", "host:5000/name:3b"]
+    assert short_names(models) == {"host:5000/name": "host:5000/name", "host:5000/name:3b": "3b"}
+
+
+def test_latest_with_a_port_drops_only_the_tag() -> None:
+    from quirkbench.report.render_profile import short_names
+
+    assert short_names(["host:5000/name:latest"]) == {"host:5000/name:latest": "host:5000/name"}
+
+
 def test_latest_mixed_with_size_tags_is_not_shortened() -> None:
     """``llama3.2`` と ``3b`` を並べると、``3b`` が llama3.2 の別サイズだと読めない。
 

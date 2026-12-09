@@ -43,9 +43,25 @@ def render(result: Stability) -> str:
         "ケースが揃って同じ偏りを持てば、安定して間違える",
         "",
     ]
+    out += _unrun_section(result)
     out += _dims_table(result, names)
     out += _cases_table(result)
     return "\n".join(out) + "\n"
+
+
+def _unrun_section(result: Stability) -> list[str]:
+    """未実行のケース。文言は `render_profile` に合わせる（集計から黙って抜けるため）。"""
+    if not result.unrun_cases:
+        return []
+    out = [
+        "記録された対象のケースで、対象モデルの生成が 1 件も無いもの（`qb run` が途中で止まった）:",
+        "",
+    ]
+    for item in result.unrun_cases:
+        listed = ", ".join(f"`{m}`" for m in item.models)
+        out.append(f"- `{item.case_id}`: {listed}")
+    out.append("")
+    return out
 
 
 def _dims_table(result: Stability, names: dict[str, str]) -> list[str]:

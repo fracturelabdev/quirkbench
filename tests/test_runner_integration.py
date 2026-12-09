@@ -1,5 +1,6 @@
 """resume の分岐そのものを守る。手動実行だけに頼らない。"""
 
+import dataclasses
 from pathlib import Path
 
 import pytest
@@ -310,6 +311,45 @@ def test_spellings_of_one_model_in_one_call_are_merged(tmp_path: Path):
     assert _recorded_models(tmp_path) == ["b:latest", "a:latest"]
     assert len(notices) == 1
     assert "b:latest" in notices[0]
+
+
+def test_notice_lists_every_typed_name_in_typed_order(tmp_path: Path):
+    """注記は記録名ごとに、打った名前を打った順に全部並べる（最初に打った名前も落とさない）。"""
+    notices: list[str] = []
+    _run_models(tmp_path, ResolvingOllama(), ["b", "a", "b:latest"], notices=notices)
+    assert notices == ["注記: 同じモデルを指す名前をまとめた（b, b:latest -> b:latest）"]
+
+
+def test_notice_shows_a_name_typed_twice(tmp_path: Path):
+    notices: list[str] = []
+    _run_models(tmp_path, ResolvingOllama(), ["a", "a"], notices=notices)
+    assert notices == ["注記: 同じモデルを指す名前をまとめた（a, a -> a:latest）"]
+
+
+class DriftingOllama(ResolvingOllama):
+    """問い合わせのたびに digest が d1, d2, ... と変わる fake。"""
+
+    def __init__(self):
+        super().__init__()
+        self.calls = 0
+
+    def model_info(self, model):
+        self.calls += 1
+        return dataclasses.replace(super().model_info(model), digest=f"d{self.calls}")
+
+
+def test_a_second_name_for_the_same_model_is_ignored_even_if_its_digest_differs(tmp_path: Path):
+    """同じ記録名に解決される 2 つ目の問い合わせは無視する。
+
+    ガードが無いと、2 回目の digest（d2）が 1 回目（d1）と比べられて ``DigestDrift`` になる
+    （``--allow-digest-drift`` なら d2 で上書きされ、完了キーと meta が変わる）。
+    """
+    client = DriftingOllama()
+    _run_models(tmp_path, client, ["a", "a:latest"])
+    assert client.calls >= 2
+    assert client.generated == 1
+    meta = RunStore(tmp_path, "r").read_meta()
+    assert meta["model_digests"] == {"a:latest": "d1"}
 
 
 def test_no_notice_when_nothing_is_merged(tmp_path: Path):

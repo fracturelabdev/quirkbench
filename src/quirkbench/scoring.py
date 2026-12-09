@@ -37,6 +37,11 @@ class ScoreSummary:
     total: int = 0
     scored: int = 0
     skipped: int = 0
+    #: 採点済みでスキップした分のうち、実行器（pytest）・埋め込み（ideate）を使う採点の件数。
+    #: スキップの判定は採点条件を見ないので、条件の違いに気づくための内訳（`cli` の警告が使う）。
+    #: 使うかどうかの基準は `cli` が実行器・埋め込みを構築する条件と同じ（score.kind）
+    skipped_exec: int = 0
+    skipped_embed: int = 0
     generation_errors: int = 0
     unsupported: dict[str, int] = field(default_factory=dict)
     missing_cases: dict[str, int] = field(default_factory=dict)
@@ -188,6 +193,9 @@ def score_run(
         score_key = (str(row.get("gen_id")), scorers.SCORER_VERSION, case.check_hash)
         if score_key in done:
             summary.skipped += 1
+            kind = case.score.get("kind")
+            summary.skipped_exec += kind == "pytest"
+            summary.skipped_embed += kind == "ideate"
             continue
         try:
             store.append_score(score_generation(row, case, executor=executor, embedder=embedder))

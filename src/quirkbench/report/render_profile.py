@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from .. import failures
+from ..ollama import tag_of
 from .aggregate import Aggregation, DimStat
 
 #: z 値が 1 ケースで決まっていることを示す印（§14.5）。**消さずに印を付ける**
@@ -25,6 +26,12 @@ def _header(cells: list[str]) -> list[str]:
     return [_row(cells), _row(["---"] * len(cells))]
 
 
+def _shorten(model: str, is_latest: bool, is_sized: bool) -> str:
+    if is_latest:
+        return model.removesuffix(LATEST_TAG)
+    return (tag_of(model) or model) if is_sized else model
+
+
 def short_names(models: list[str]) -> dict[str, str]:
     """表示用の短い名前。**衝突したら短縮しない**。
 
@@ -36,18 +43,16 @@ def short_names(models: list[str]) -> dict[str, str]:
     1 つでも衝突したら、全部を元の名前で出す — 一部だけ短縮すると、
     どれが短縮されているのかを読み手が判断できない。
 
-    ``:latest`` はサイズを表すタグではないので、モデル名（``:`` より前）に縮める。
+    ``:latest`` はサイズを表すタグではないので、モデル名（タグより前）に縮める
+    （タグは最後の ``/`` より後ろの ``:`` の後ろ。レジストリのポートは見ない）。
     サイズのタグへの短縮と混ざると（``llama3.2`` と ``3b``）、``3b`` がどのファミリかを
     読み手が判断できないので、そのときも全部を元の名前で出す（#27）。
     """
-    latest = [m for m in models if m.endswith(LATEST_TAG)]
-    sized = [m for m in models if ":" in m and not m.endswith(LATEST_TAG)]
+    latest = [m for m in models if tag_of(m) == "latest"]
+    sized = [m for m in models if tag_of(m) not in (None, "latest")]
     if latest and sized:
         return {m: m for m in models}
-    short = {
-        m: (m.removesuffix(LATEST_TAG) if m in latest else m.split(":", 1)[-1] if ":" in m else m)
-        for m in models
-    }
+    short = {m: _shorten(m, m in latest, m in sized) for m in models}
     if len(set(short.values())) != len(models):
         return {m: m for m in models}
     return short

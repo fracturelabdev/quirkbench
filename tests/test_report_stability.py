@@ -387,3 +387,22 @@ def test_render_says_a_single_case_dimension_was_not_measured(tmp_path) -> None:
     store = build(tmp_path, [("A", "only", 1.0), ("B", "only", 0.0)])
     text = render(stability(store, [make_case("only", "longctx", "solo")]))
     assert "抜けるものが無い" in text
+
+
+def test_render_lists_cases_that_were_never_generated(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """未実行のケースは集計から黙って抜ける。profile.md と同じ趣旨で stability.md にも書く。"""
+    from quirkbench.report.aggregate import UnrunCase
+
+    store = build(tmp_path, DISAGREE)
+    result = stability(store, DISAGREE_CASES)
+    result.unrun_cases = [UnrunCase(case_id="c3", models=["A", "B"])]
+    text = render(result)
+    assert "対象モデルの生成が 1 件も無いもの" in text
+    assert "`qb run` が途中で止まった" in text
+    assert "\n- `c3`: `A`, `B`\n" in text
+
+
+def test_render_has_no_unrun_section_when_every_case_was_generated(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    store = build(tmp_path, DISAGREE)
+    text = render(stability(store, DISAGREE_CASES))
+    assert "1 件も無いもの" not in text

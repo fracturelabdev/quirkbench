@@ -40,12 +40,18 @@ class PromptTooLong(OllamaError):
 _CONTEXT_REJECTION = "exceeds the available context size"
 
 
-def has_tag(model: str) -> bool:
-    """モデル名にタグが付いているか。**見るのは最後の ``/`` より後ろだけ。**
+def tag_of(model: str) -> str | None:
+    """モデル名のタグ（``:`` の後ろ）。無ければ None。**見るのは最後の ``/`` より後ろだけ。**
 
     ``registry.example:5000/model`` の ``:5000`` はレジストリのポートで、タグではない。
     """
-    return ":" in model.rsplit("/", 1)[-1]
+    last = model.rsplit("/", 1)[-1]
+    return last.split(":", 1)[1] if ":" in last else None
+
+
+def has_tag(model: str) -> bool:
+    """モデル名にタグが付いているか（判定は ``tag_of`` と同じ）。"""
+    return tag_of(model) is not None
 
 
 @dataclass(frozen=True)
