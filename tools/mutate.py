@@ -1621,8 +1621,8 @@ M += [
     (
         "ollama.py",
         "タグの判定でレジストリのポートをタグとみなす",
-        '    return ":" in model.rsplit("/", 1)[-1]',
-        '    return ":" in model',
+        '    last = model.rsplit("/", 1)[-1]',
+        "    last = model",
     ),
     (
         "ollama.py",
@@ -1633,7 +1633,7 @@ M += [
     (
         "report/render_profile.py",
         ":latest をタグとして縮める（表示名が latest になる）",
-        "m.removesuffix(LATEST_TAG) if m in latest else ",
+        "    if is_latest:\n        return model.removesuffix(LATEST_TAG)\n",
         "",
     ),
     (
@@ -1645,8 +1645,128 @@ M += [
     (
         "report/render_profile.py",
         ":latest をサイズのタグとして数える",
-        '    sized = [m for m in models if ":" in m and not m.endswith(LATEST_TAG)]',
-        '    sized = [m for m in models if ":" in m]',
+        '    sized = [m for m in models if tag_of(m) not in (None, "latest")]',
+        "    sized = [m for m in models if tag_of(m) is not None]",
+    ),
+    (
+        "report/render_profile.py",
+        "サイズのタグへの短縮をしない（ポート付きの名前の列名が元のまま）",
+        "    return (tag_of(model) or model) if is_sized else model",
+        "    return model",
+    ),
+    (
+        "ollama.py",
+        "has_tag が tag_of と別の規則になる（ポートをタグとみなす）",
+        "    return tag_of(model) is not None",
+        '    return ":" in model',
+    ),
+    (
+        "runner.py",
+        "注記に最初に打った名前を出さない",
+        "        f\"{', '.join(names)} -> {model}\" for model, names in typed_names.items() if len(names) > 1",
+        '        f"{names[-1]} -> {model}" for model, names in typed_names.items() if len(names) > 1',
+    ),
+    (
+        "runner.py",
+        "注記に 1 回しか打っていない名前も出す",
+        "for model, names in typed_names.items() if len(names) > 1",
+        "for model, names in typed_names.items() if len(names) > 0",
+    ),
+    (
+        "runner.py",
+        "表記ゆれの判定が :latest を補わない",
+        "        groups.setdefault(_with_tag(name), []).append(name)",
+        "        groups.setdefault(name, []).append(name)",
+    ),
+    (
+        "runner.py",
+        "同じ表記だけの組も 2 表記として扱う",
+        "    return [names for names in groups.values() if len(set(names)) > 1]",
+        "    return [names for names in groups.values() if len(names) > 0]",
+    ),
+    (
+        "cli.py",
+        "qb report が同じモデルの 2 表記を警告しない",
+        "    _warn_split_spellings(agg.models)",
+        "    _warn_split_spellings([])",
+    ),
+    (
+        "cli.py",
+        "qb stability が同じモデルの 2 表記を警告しない",
+        "    _warn_split_spellings(result.models)",
+        "    _warn_split_spellings([])",
+    ),
+    (
+        "report/render_stability.py",
+        "stability.md に未実行のケースを書かない",
+        "    out += _unrun_section(result)\n",
+        "",
+    ),
+    (
+        "report/render_stability.py",
+        "未実行のケースが無くても節を書く",
+        "    if not result.unrun_cases:\n        return []\n",
+        "",
+    ),
+    (
+        "cli.py",
+        "qb score が採点条件の違いを警告しない",
+        "            _warn_condition_drift(list(zip(groups, skipped_by_group, strict=True)), meta)",
+        "            pass",
+    ),
+    (
+        "cli.py",
+        "qb score が採点 0 件でも条件の違いを警告する",
+        "        if summary.scored > 0:\n            _warn_condition_drift(",
+        "        if True:\n            _warn_condition_drift(",
+    ),
+    (
+        "cli.py",
+        "qb score が条件の同じ項目も違うとして警告する",
+        "if key in meta and meta[key] != value\n",
+        "if key in meta\n",
+    ),
+    (
+        "cli.py",
+        "qb score が違う項目が無くても警告する",
+        "        if skipped > 0 and changed:",
+        "        if skipped > 0:",
+    ),
+    (
+        "cli.py",
+        "qb score がその組を使うスキップが無くても警告する",
+        "        if skipped > 0 and changed:",
+        "        if changed:",
+    ),
+    (
+        "cli.py",
+        "qb score が実行器の組のスキップ件数に採点器を区別しない合計を使う",
+        "            skipped_by_group.append(summary.skipped_exec)",
+        "            skipped_by_group.append(summary.skipped)",
+    ),
+    (
+        "cli.py",
+        "qb score が埋め込みの組のスキップ件数に採点器を区別しない合計を使う",
+        "            skipped_by_group.append(summary.skipped_embed)",
+        "            skipped_by_group.append(summary.skipped)",
+    ),
+    (
+        "scoring.py",
+        "実行器を使うスキップを数えない",
+        '            summary.skipped_exec += kind == "pytest"',
+        "            summary.skipped_exec += False",
+    ),
+    (
+        "scoring.py",
+        "実行器を使わないスキップも実行器の件数に入れる",
+        '            summary.skipped_exec += kind == "pytest"',
+        "            summary.skipped_exec += True",
+    ),
+    (
+        "scoring.py",
+        "埋め込みを使うスキップを数えない",
+        '            summary.skipped_embed += kind == "ideate"',
+        "            summary.skipped_embed += False",
     ),
 ]
 

@@ -306,6 +306,21 @@ def test_second_score_run_executes_nothing(tmp_path) -> None:  # type: ignore[no
     assert summary.scored == 0
 
 
+def test_skipped_counts_split_by_what_the_scoring_uses(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """採点済みスキップの内訳。pytest は実行器、それ以外（json_schema）はどちらも使わない。"""
+    from quirkbench.scoring import score_run
+    from quirkbench.store import RunStore
+
+    code_case = _code_case(tmp_path)
+    with RunStore(tmp_path, "r") as store:
+        store.append_generation(_gen_row("g0", "def double(x):\n    return x * 2\n"))
+        store.append_generation(gen("g1", '{"age": 42}'))
+        score_run(store, [code_case, CASE], executor=_CountingExecutor(), fingerprint="fp")
+        summary = score_run(store, [code_case, CASE], executor=_CountingExecutor())
+    assert summary.skipped == 2
+    assert (summary.skipped_exec, summary.skipped_embed) == (1, 0)
+
+
 def test_fingerprint_change_invalidates_the_cache(tmp_path) -> None:  # type: ignore[no-untyped-def]
     """境界が変わったら作り直す。**隔離あり時代と隔離なし時代の判定を混ぜない。**"""
     from quirkbench.scoring import _CachedExecutor

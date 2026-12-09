@@ -28,7 +28,7 @@ from .report import (
 from .report.aggregate import InconsistentRun, UnrunCase, aggregate
 from .report.gateaudit import gate_audit
 from .report.stability import stability
-from .runner import ContextOverflow, DigestDrift, run
+from .runner import ContextOverflow, DigestDrift, run, split_spellings
 from .sandbox import package_sha256
 from .scoring import score_run
 from .store import CorruptMeta, RunLocked, RunStore
@@ -212,6 +212,7 @@ def _cmd_score(args: argparse.Namespace) -> int:
         # 記録済みなら、その組は丸ごと書かない（欠けた項目だけ補うと新旧の値が混ざる）。
         # 組がまだ丸ごと無いときは書く（初回で対象が 0 件でも従来どおり）
         groups: list[dict[str, object]] = []
+        skipped_by_group: list[int] = []
         if executor is not None:
             groups.append(
                 {
@@ -220,6 +221,7 @@ def _cmd_score(args: argparse.Namespace) -> int:
                     "runner_fingerprint": fingerprint,
                 }
             )
+            skipped_by_group.append(summary.skipped_exec)
         if embedder is not None:
             groups.append(
                 {
@@ -228,6 +230,11 @@ def _cmd_score(args: argparse.Namespace) -> int:
                     "embedder_fingerprint": embedder.fingerprint,
                 }
             )
+            skipped_by_group.append(summary.skipped_embed)
+        # 採点済みでスキップした分は前の条件で採点されたまま（スキップの判定は条件を見ない）。
+        # 今回採点した分と条件が違うと、meta は今回の条件になり、混ざったことに気づけない
+        if summary.scored > 0:
+            _warn_condition_drift(list(zip(groups, skipped_by_group, strict=True)), meta)
         if summary.scored == 0:
             groups = [g for g in groups if not any(k in meta for k in g)]
         fresh = {k: v for g in groups for k, v in g.items()}
@@ -267,6 +274,29 @@ def _cmd_score(args: argparse.Namespace) -> int:
     return 1 if incomplete else 0
 
 
+def _warn_condition_drift(
+    groups: list[tuple[dict[str, object], int]], meta: dict[str, object]
+) -> None:
+    """記録済みの採点条件が今回の値と違う項目を stderr に出す。終了コードには入れない。
+
+    組（実行器・埋め込み）ごとに、**その組を使う採点済みスキップ**が 1 件以上あるときだけ見る。
+    使わない採点（exact など）のスキップだけなら、その組の条件は結果に関係しない。
+    """
+    for group, skipped in groups:
+        changed = [
+            f"{key}（記録 {meta[key]!r} / 今回 {value!r}）"
+            for key, value in group.items()
+            if key in meta and meta[key] != value
+        ]
+        if skipped > 0 and changed:
+            print(
+                f"警告: 採点条件が記録と違う: {', '.join(changed)}。"
+                f"採点済みでスキップした {skipped} 件は前の条件で採点されている。"
+                "条件を揃えるには採点し直すこと",
+                file=sys.stderr,
+            )
+
+
 def _warn_unrun(unrun_cases: list[UnrunCase]) -> bool:
     """記録された対象のケースが未生成のものを stderr に出す。あれば True（終了コード 1 の理由）。"""
     for unrun in unrun_cases:
@@ -276,6 +306,16 @@ def _warn_unrun(unrun_cases: list[UnrunCase]) -> bool:
             file=sys.stderr,
         )
     return bool(unrun_cases)
+
+
+def _warn_split_spellings(models: list[str]) -> None:
+    """同じモデルが 2 つの表記で記録されていれば stderr に出す。集計と終了コードは変えない。"""
+    for names in split_spellings(models):
+        print(
+            f"  警告: 同じモデルが {len(names)} つの表記で記録されている（{', '.join(names)}）。"
+            "別の行として集計している",
+            file=sys.stderr,
+        )
 
 
 def _cmd_report(args: argparse.Namespace) -> int:
@@ -348,6 +388,7 @@ def _cmd_report(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
     unrun = _warn_unrun(agg.unrun_cases)
+    _warn_split_spellings(agg.models)
     for item in agg.uneven:
         counts = ", ".join(f"{m}={n}" for m, n in sorted(item.n_by_model.items()))
         print(
@@ -380,6 +421,7 @@ def _cmd_stability(args: argparse.Namespace) -> int:
     path.write_text(render_stability.render(result), encoding="utf-8")
     print(f"{path}")
     unrun = _warn_unrun(result.unrun_cases)
+    _warn_split_spellings(result.models)
 
     for dim in result.dims:
         if not dim.measurable:

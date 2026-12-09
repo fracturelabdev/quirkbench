@@ -91,6 +91,18 @@ def _with_tag(name: str) -> str:
     return name if has_tag(name) else f"{name}:latest"
 
 
+def split_spellings(models: list[str]) -> list[list[str]]:
+    """同じモデルを指す名前（``_with_tag`` で一致するもの）が 2 つ以上ある組を返す。
+
+    #27 より前の版は打った名前のまま記録したので、``a`` と ``a:latest`` が
+    両方記録された run は、集計で別のモデルとして 2 行になる。
+    """
+    groups: dict[str, list[str]] = {}
+    for name in models:
+        groups.setdefault(_with_tag(name), []).append(name)
+    return [names for names in groups.values() if len(set(names)) > 1]
+
+
 def _recorded_name(name: str, recorded: set[str]) -> str:
     """この run で使うモデルの表記。**名前だけで決める**（サーバに聞かない）。
 
@@ -164,12 +176,12 @@ def run(
     # **解決後の名前で表記を決めるのはここ 1 箇所**（規則は上と同じ `_recorded_name`）。
     # 以降（生成の記録・完了キー・meta）は打った名前ではなく、ここで決めた表記を使う（#27）
     infos: dict[str, ModelInfo] = {}
-    merged: list[str] = []
+    typed_names: dict[str, list[str]] = {}
     for typed in models:
         info = client.model_info(typed)
         model = _recorded_name(info.name, set(known_digests) | completed_models)
+        typed_names.setdefault(model, []).append(typed)
         if model in infos:
-            merged.append(f"{typed} -> {model}")
             continue
         previous = known_digests.get(model)
         if previous and previous != info.digest:
@@ -182,6 +194,10 @@ def run(
             report("警告: " + message + " 続行する（レポートは両方の digest を併記する）")
         infos[model] = info
         known_digests[model] = info.digest
+    # 記録名ごとに、打った名前を打った順に全部並べる（2 つ以上あるものだけ）
+    merged = [
+        f"{', '.join(names)} -> {model}" for model, names in typed_names.items() if len(names) > 1
+    ]
     if merged:
         notify(f"注記: 同じモデルを指す名前をまとめた（{', '.join(merged)}）")
 
