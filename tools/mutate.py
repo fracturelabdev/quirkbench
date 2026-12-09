@@ -1827,22 +1827,10 @@ M += [
     ),
 ]
 
-boundary_mode = "--boundary" in sys.argv
-targets = BOUNDARY if boundary_mode else M
-pytest_args = BOUNDARY_ARGS if boundary_mode else FAST_ARGS
-print(f"対象: {'境界' if boundary_mode else '通常'}（{len(targets)} 変異）\n")
-
 # **kill されると finally は走らない。** 実際に背景実行を止めたときソースが
 # 変異したまま残り、それを観測した。その瞬間に commit していれば、
 # 安全策を無効化した状態が履歴に入っていた。番兵で次回に検出する。
 SENTINEL = pathlib.Path(__file__).resolve().parent / ".mutate-in-progress"
-if SENTINEL.exists():
-    print(
-        f"前回の実行が途中で止まっている: {SENTINEL.read_text().strip()}\n"
-        f"そのファイルを git で戻してから {SENTINEL} を消すこと",
-        file=sys.stderr,
-    )
-    sys.exit(2)
 
 
 def write_source(path: pathlib.Path, data: bytes) -> None:
@@ -1867,45 +1855,68 @@ def write_source(path: pathlib.Path, data: bytes) -> None:
     cache.unlink(missing_ok=True)
 
 
-killed = survived = missing = 0
-for name, label, old, new in targets:
-    path = ROOT / name
-    backup = path.read_bytes()
-    text = backup.decode()
-    if old not in text:
-        print(f"  ?? {label:48} 変異対象なし")
-        missing += 1
-        continue
-    # **復元は finally に置く。** 例外や Ctrl-C で抜けると、変異したままの
-    # ソースが手元に残る。検証のための道具が壊し得るのは本末転倒なので構造で塞ぐ。
-    try:
-        SENTINEL.write_text(f"{path}（{label}）\n")
-        write_source(path, text.replace(old, new, 1).encode())
-        rc = subprocess.run(
-            [
-                "uv",
-                "run",
-                "pytest",
-                "-q",
-                "-x",
-                "--no-header",
-                "-p",
-                "no:cacheprovider",
-                *pytest_args,
-            ],
-            capture_output=True,
-            text=True,
-        ).returncode
-    finally:
-        write_source(path, backup)
-        assert path.read_bytes() == backup, f"{path} の復元に失敗した"
-        SENTINEL.unlink(missing_ok=True)
-    if rc != 0:
-        print(f"  ○ {label:48} 落ちた")
-        killed += 1
-    else:
-        print(f"  ✗ {label:48} 生き残った")
-        survived += 1
+def main(argv: list[str]) -> int:
+    """変異を 1 つずつ当てて pytest を回す。終了コードを返す。
 
-print(f"\n殺した {killed} / 生き残り {survived} / 対象なし {missing}")
-sys.exit(1 if survived or missing else 0)
+    **モジュールの直下に置かない。** import しただけで検査が走り、ソースを
+    書き換える。件数を数えるつもりの import でそれが起きた（#36）。
+    """
+    boundary_mode = "--boundary" in argv
+    targets = BOUNDARY if boundary_mode else M
+    pytest_args = BOUNDARY_ARGS if boundary_mode else FAST_ARGS
+    print(f"対象: {'境界' if boundary_mode else '通常'}（{len(targets)} 変異）\n")
+
+    if SENTINEL.exists():
+        print(
+            f"前回の実行が途中で止まっている: {SENTINEL.read_text().strip()}\n"
+            f"そのファイルを git で戻してから {SENTINEL} を消すこと",
+            file=sys.stderr,
+        )
+        return 2
+
+    killed = survived = missing = 0
+    for name, label, old, new in targets:
+        path = ROOT / name
+        backup = path.read_bytes()
+        text = backup.decode()
+        if old not in text:
+            print(f"  ?? {label:48} 変異対象なし")
+            missing += 1
+            continue
+        # **復元は finally に置く。** 例外や Ctrl-C で抜けると、変異したままの
+        # ソースが手元に残る。検証のための道具が壊し得るのは本末転倒なので構造で塞ぐ。
+        try:
+            SENTINEL.write_text(f"{path}（{label}）\n")
+            write_source(path, text.replace(old, new, 1).encode())
+            rc = subprocess.run(
+                [
+                    "uv",
+                    "run",
+                    "pytest",
+                    "-q",
+                    "-x",
+                    "--no-header",
+                    "-p",
+                    "no:cacheprovider",
+                    *pytest_args,
+                ],
+                capture_output=True,
+                text=True,
+            ).returncode
+        finally:
+            write_source(path, backup)
+            assert path.read_bytes() == backup, f"{path} の復元に失敗した"
+            SENTINEL.unlink(missing_ok=True)
+        if rc != 0:
+            print(f"  ○ {label:48} 落ちた")
+            killed += 1
+        else:
+            print(f"  ✗ {label:48} 生き残った")
+            survived += 1
+
+    print(f"\n殺した {killed} / 生き残り {survived} / 対象なし {missing}")
+    return 1 if survived or missing else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
