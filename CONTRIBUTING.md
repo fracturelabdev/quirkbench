@@ -100,22 +100,34 @@ PR や Issue を出すことで、次に同意したものとします。
 PR を出す前にこれが通ることを確認してください。CI（`.github/workflows/checks.yml`）でも回ります。
 
 ```sh
+uv sync --all-extras --dev
 uv run ruff check src tests tools
 uv run ruff format --check src tests tools
 uv run mypy
-uv run pytest -q
+uv run pytest -q --deselect tests/test_sandbox.py --cov=src/quirkbench --cov-report=term --cov-fail-under=90 --cov-config=.coveragerc-checks
 uv run python tools/mutate.py
 uv run python tools/check-workflow.py
 uv run qb lint-cases
 uv run python tools/check-readme.py
 uv run python tools/check-site.py
 uv run python tools/check-brand-license.py
+git diff --exit-code -- src tools
 uv run python tools/check-bytecode.py
 ```
 
 **この一覧は CI と揃えてあります。** ずれていると、手元で通してから CI で落ちます。
+`git diff --exit-code -- src tools` は変異検査のあとにソースが元どおりかを見るので、
+`src/` と `tools/` に未コミットの変更があると手元では落ちます。コミットしてから回してください。
 `tools/mutate.py --boundary`（隔離境界の変異）は macOS でしか回らないので、
 `sandbox/` に触る PR は macOS で確認してください。
+
+**CI の中だけで回るもの**（`checks` ジョブのワークフローに手順が直接書かれていて、一覧には入れていません）:
+
+- **レポートが生成できること** — 合成した `runs/ci/generations.jsonl` に `qb score`・`qb report`・`qb stability` を回し、
+  `report.md`・`compare.md`・`stability.md` が空でなく、「次元プロファイル」「独立な観測」と、
+  0 をまたぐ印が出ることを確かめます
+- **stub がテスト側に閉じていること** — `src/quirkbench/` が `tests` を import していないことを `grep` で確かめます
+  （stub 実行器が本番の import 経路から届くと、サンドボックスを通さない実行ができてしまうため）
 
 `tools/mutate.py` は**安全策を 1 つずつ無効化して、テストが落ちることを確かめます**。
 **全部落ちるのが正常**です。生き残りが出たら、テストを足すか、そのガードが冗長なら消してください。
